@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+# sdkconfig generowany przez PlatformIO dla środowiska "janus";
+# ustawienia, które chcemy zachować, trzymamy w sdkconfig.defaults
+sdkconfig.janus
+sdkconfig.old

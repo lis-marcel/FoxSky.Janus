@@ -1,0 +1,5 @@
+# Logi i konsola przez natywny USB (USB Serial/JTAG), bez UART
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# ESP32-C6-MINI-1-H8: 8 MB flash
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
