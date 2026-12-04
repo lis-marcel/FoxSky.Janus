@@ -34,7 +34,9 @@ static const lock_ctrl_config_t k_lock_cfg = {
     .stall_min_progress_mv = 20,
     .isen_limit_mv = 0,         /* IPROPI zwarte do masy: pomiar prądu wyłączony */
     .isen_blanking_ms = 0,
-    .boost_settle_ms = 50,
+    /* Zmierzone: narastanie +12V z 3,6 do 12 V trwa ok. 2,8 ms (bez obciążenia).
+     * 10 ms to najkrótsze sensowne czekanie przy takcie FreeRTOS 10 ms. */
+    .boost_settle_ms = 10,
     .clutch_engage_ms = 100,
     .motion_timeout_ms = 3000,
 };

@@ -4,7 +4,8 @@
  * Kawałek 1: stan bezpieczny wyjść, kanały ADC, odczyt pozycji z potencjometru.
  * Kawałek 2: zadanie modułu, move/abort, sekwencja boost → sprzęgło → silnik,
  *            koniec ruchu po dojechaniu, limicie czasu, przerwaniu lub awarii POT.
- * Wykrywanie zablokowania (POT i prąd) dojdzie w kawałku 3.
+ * Kawałek 3: zablokowanie wykrywane z postępu POT, nadmierny prąd z IPROPI,
+ *            szczyt prądu w raporcie.
  */
 #include "lock_ctrl.h"
 
@@ -110,8 +111,18 @@ static bool config_is_valid(const lock_ctrl_config_t *c)
     if (abs((int)c->pot_locked_mv - (int)c->pot_unlocked_mv) <= 2 * (int)c->pot_tolerance_mv) {
         return false;
     }
-    /* Zerowe limity wyłączyłyby zabezpieczenia ruchu. */
-    return c->pot_tolerance_mv > 0 && c->stall_window_ms > 0 && c->motion_timeout_ms > 0;
+    /* Zerowe limity wyłączyłyby zabezpieczenia ruchu. Przy zerowym progu postępu
+     * stojąca gałka nigdy nie zostałaby uznana za zablokowaną. */
+    if (c->pot_tolerance_mv == 0 || c->stall_window_ms == 0 || c->stall_min_progress_mv == 0 ||
+        c->motion_timeout_ms == 0) {
+        return false;
+    }
+    /* Okno postępu albo czas ignorowania prądu dłuższe niż cały ruch oznaczałyby,
+     * że dane zabezpieczenie nigdy nie zdąży zadziałać przed limitem czasu. */
+    if (c->stall_window_ms >= c->motion_timeout_ms) {
+        return false;
+    }
+    return c->isen_limit_mv == 0 || c->isen_blanking_ms < c->motion_timeout_ms;
 }
 
 /* Przygotowuje jeden kanał na wspólnym uchwycie ADC1 z main. Konfiguracja
@@ -197,6 +208,22 @@ static bool wait_ms_or_abort(uint32_t ms)
     return atomic_load(&s_abort);
 }
 
+/* Szczyt zapisujemy także przy wyłączonym progu: z raportów zwykłych ruchów
+ * dobierzemy próg, zanim go włączymy. Zwraca true, gdy trzeba przerwać ruch. */
+static bool isen_too_high(uint16_t *peak_mv)
+{
+    uint16_t mv = 0;
+    const bool ok = adc_read_mv(s_isen_chan, s_isen_cali, &mv) == ESP_OK;
+    if (ok && mv > *peak_mv) {
+        *peak_mv = mv;
+    }
+    if (s_cfg.isen_limit_mv == 0) {
+        return false;
+    }
+    /* Nieznany prąd traktujemy jak za duży, tak jak nieznaną pozycję jak awarię POT. */
+    return !ok || mv > s_cfg.isen_limit_mv;
+}
+
 static void motor_run(bool increase_pot)
 {
     /* Kierunek wynika z potencjometru; forward_increases_pot ustalamy raz na płytce. */
@@ -207,7 +234,7 @@ static void motor_run(bool increase_pot)
 
 /* Sam przebieg ruchu. Napędu tu nie wyłączamy: robi to wywołujący, w jednym
  * miejscu dla każdego wyniku, więc żaden return nie zostawi włączonego silnika. */
-static lock_motion_result_t motion_execute(lock_target_t target)
+static lock_motion_result_t motion_execute(lock_target_t target, uint16_t *peak_isen_mv)
 {
     const int target_mv = (target == LOCK_TARGET_LOCKED) ? s_cfg.pot_locked_mv
                                                          : s_cfg.pot_unlocked_mv;
@@ -225,6 +252,9 @@ static lock_motion_result_t motion_execute(lock_target_t target)
     /* Kierunek ustalony raz na cały ruch. Gdy gałka minie cel, zatrzymujemy się
      * zamiast cofać, bo cofanie mogłoby się zamienić w oscylację wokół celu. */
     const bool increase = target_mv > (int)mv;
+    /* Mnożnik kierunku: dir * (cel - POT) to odległość do celu mierzona
+     * w kierunku ruchu, dodatnia, dopóki gałka nie minie celu. */
+    const int dir = increase ? 1 : -1;
 
     gpio_set_level(PIN_BOOST_EN, 1);
     if (wait_ms_or_abort(s_cfg.boost_settle_ms)) {
@@ -236,9 +266,18 @@ static lock_motion_result_t motion_execute(lock_target_t target)
     }
 
     motor_run(increase);
+    const int64_t motor_start_us = esp_timer_get_time();
     /* Limit liczony od startu silnika: motion_timeout_ms dotyczy samego ruchu,
      * czasy przetwornicy i sprzęgła mają własne parametry. */
-    const int64_t deadline_us = esp_timer_get_time() + (int64_t)s_cfg.motion_timeout_ms * 1000;
+    const int64_t deadline_us = motor_start_us + (int64_t)s_cfg.motion_timeout_ms * 1000;
+    /* Prąd rozruchowy jest wielokrotnie większy od roboczego; bez tego okna
+     * każdy start silnika wyglądałby jak zablokowanie. */
+    const int64_t blanking_end_us = motor_start_us + (int64_t)s_cfg.isen_blanking_ms * 1000;
+    /* Postęp sprawdzamy w kolejnych oknach: na początku okna zapamiętujemy
+     * odległość do celu, na końcu sprawdzamy, o ile zmalała. */
+    int64_t window_start_us = motor_start_us;
+    int window_start_remaining = dir * (target_mv - (int)mv);
+
     for (;;) {
         if (atomic_load(&s_abort)) {
             return LOCK_MOTION_ABORTED;
@@ -246,19 +285,46 @@ static lock_motion_result_t motion_execute(lock_target_t target)
         if (!pot_sample(&mv)) {
             return LOCK_MOTION_POT_FAULT;
         }
-        /* Odległość liczona w kierunku ruchu: wartość ujemna znaczy, że gałka
-         * minęła cel między odczytami, co też kończy ruch. */
-        const int remaining = increase ? target_mv - (int)mv : (int)mv - target_mv;
+        /* Wartość ujemna znaczy, że gałka minęła cel między odczytami,
+         * co też kończy ruch. */
+        const int remaining = dir * (target_mv - (int)mv);
         if (remaining <= tol) {
             return LOCK_MOTION_OK;
         }
-        if (esp_timer_get_time() >= deadline_us) {
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us >= deadline_us) {
             return LOCK_MOTION_TIMEOUT;
+        }
+        if (now_us >= blanking_end_us && isen_too_high(peak_isen_mv)) {
+            return LOCK_MOTION_OVERCURRENT;
+        }
+        if (now_us - window_start_us >= (int64_t)s_cfg.stall_window_ms * 1000) {
+            /* Za mały postęp obejmuje też ruch od celu (postęp ujemny),
+             * czyli błędne forward_increases_pot w konfiguracji. */
+            if (window_start_remaining - remaining < s_cfg.stall_min_progress_mv) {
+                return LOCK_MOTION_STALLED;
+            }
+            window_start_us = now_us;
+            window_start_remaining = remaining;
         }
         /* Jeden takt (10 ms) to okres próbkowania POT; przy okazji oddajemy
          * procesor zadaniom o niższym priorytecie, np. BLE i core. */
         vTaskDelay(1);
     }
+}
+
+/* Nazwa do logów, żeby przy testach nie sprawdzać kolejności w enumie. */
+static const char *result_name(lock_motion_result_t result)
+{
+    switch (result) {
+    case LOCK_MOTION_OK:          return "OK";
+    case LOCK_MOTION_STALLED:     return "STALLED";
+    case LOCK_MOTION_OVERCURRENT: return "OVERCURRENT";
+    case LOCK_MOTION_TIMEOUT:     return "TIMEOUT";
+    case LOCK_MOTION_POT_FAULT:   return "POT_FAULT";
+    case LOCK_MOTION_ABORTED:     return "ABORTED";
+    }
+    return "?";
 }
 
 /* Zadanie wykonujące ruchy. Bez polecenia śpi i nie zużywa procesora. */
@@ -279,7 +345,7 @@ static void lock_ctrl_task(void *arg)
         esp_rom_delay_us(POT_SETTLE_US);
 
         lock_motion_report_t r = { .target = target };
-        r.result = motion_execute(target);
+        r.result = motion_execute(target, &r.peak_isen_mv);
 
         /* Jedyne miejsce wyłączenia napędu po ruchu, wspólne dla każdego wyniku.
          * IN1=IN2=1 to w DRV8251A hamowanie: zwiera uzwojenie silnika. */
@@ -294,10 +360,10 @@ static void lock_ctrl_task(void *arg)
         gpio_set_level(PIN_POT_SUPPLY, 0);
         r.duration_ms = (uint32_t)((esp_timer_get_time() - start_us) / 1000);
 
-        /* Wynik jako liczba, w kolejności lock_motion_result_t z lock_ctrl.h. */
-        ESP_LOGI(TAG, "ruch do %s: wynik %d, POT %u mV, %lu ms",
+        ESP_LOGI(TAG, "ruch do %s: %s, POT %u mV, IPROPI szczyt %u mV, %lu ms",
                  target == LOCK_TARGET_LOCKED ? "LOCKED" : "UNLOCKED",
-                 r.result, r.final_pot_mv, (unsigned long)r.duration_ms);
+                 result_name(r.result), r.final_pot_mv, r.peak_isen_mv,
+                 (unsigned long)r.duration_ms);
 
         /* Zwalniamy przed callbackiem: core może w odpowiedzi od razu zlecić
          * kolejny ruch, a obsłuży go to samo zadanie po powrocie z callbacku. */
