@@ -4,6 +4,9 @@
  * Kawałek 1: kolejka i zadanie, stany IDLE/MOVING, przyciski X1/X2
  *            (tymczasowo z main), status lock z POT i wyniku ostatniego ruchu,
  *            okresowy log do kalibracji krańców.
+ * Kawałek 2 (razem z io): gesty z io zamiast przycisków z main, przerwanie
+ *            ruchu już przy wciśnięciu, gesty długie na razie tylko w logu
+ *            (parowanie i reset przyjdą z modułem auth).
  */
 #include "core.h"
 
@@ -22,7 +25,7 @@ static const char *TAG = "core";
 /* ESP_LOGI z formatowaniem potrzebuje ok. 2 kB stosu; reszta to zapas. */
 #define TASK_STACK      3072
 /* Niżej niż lock_ctrl (5), bo pętla ruchu jest pilniejsza niż decyzje;
- * wyżej niż main (1), żeby tymczasowa pętla przycisków nie opóźniała zdarzeń. */
+ * wyżej niż io (3), żeby zdarzenie z io było obsłużone od razu po wysłaniu. */
 #define TASK_PRIO       4
 /* TYMCZASOWE: tak często logujemy pozycję, gdy nic się nie dzieje, żeby dało
  * się zmierzyć krańce. Wcześniej robił to main, ale POT może czytać tylko core. */
@@ -39,16 +42,16 @@ typedef enum {
 
 typedef enum {
     EV_MOTION_DONE,
-    EV_BUTTON,
+    EV_IO,
 } event_type_t;
 
-/* Kolejka kopiuje zdarzenie w całości, dlatego raport ruchu jest tu kopią:
- * wskaźnik z callbacku lock_ctrl jest ważny tylko w trakcie callbacku. */
+/* Kolejka kopiuje zdarzenie w całości, dlatego raport ruchu i zdarzenie io
+ * są tu kopiami: wskaźniki z callbacków są ważne tylko w trakcie callbacku. */
 typedef struct {
     event_type_t type;
     union {
         lock_motion_report_t motion;
-        core_button_t button;
+        io_event_t io;
     };
 } event_t;
 
@@ -60,6 +63,10 @@ static bool s_moving;
 /* Jedyna rzecz pamiętana po ruchu: czy nie dojechał do celu. Samej pozycji
  * nie pamiętamy, bo gałkę można przekręcić ręcznie. */
 static bool s_last_motion_failed;
+/* Czy bieżąca seria naciśnięć przerwała ruch. Ustawiane przy każdym PRESS,
+ * czyli na początku serii; gest z takiej serii pomijamy, bo inaczej
+ * puszczenie X1 po przerwaniu od razu zleciłoby nowy ruch. */
+static bool s_series_aborted;
 
 /* Reguły z protocol.md, sekcja Status. Wołać tylko poza ruchem: w trakcie
  * ruchu read_position zwraca błąd, bo POT czyta wtedy lock_ctrl. */
@@ -106,17 +113,8 @@ static void log_status(const char *when)
     ESP_LOGI(TAG, "%s: lock %s, POT %u mV", when, lock_name(lock), pot_mv);
 }
 
-static void handle_button(core_button_t button)
+static void start_motion(lock_target_t target)
 {
-    if (s_moving) {
-        /* Naciśnięcie w trakcie ruchu to ręczne zatrzymanie. Wynik ABORTED
-         * przyjdzie zwykłym zdarzeniem z lock_ctrl. */
-        ESP_LOGI(TAG, "przycisk w trakcie ruchu: przerywam");
-        lock_ctrl_abort();
-        return;
-    }
-    const lock_target_t target = (button == CORE_BUTTON_X1) ? LOCK_TARGET_LOCKED
-                                                            : LOCK_TARGET_UNLOCKED;
     /* Awarii POT nie sprawdzamy tutaj: lock_ctrl sam odmawia ruchu bez
      * wiarygodnej pozycji i zgłasza POT_FAULT, więc ta reguła jest w jednym miejscu. */
     const esp_err_t err = lock_ctrl_move(target);
@@ -125,6 +123,54 @@ static void handle_button(core_button_t button)
         return;
     }
     s_moving = true;
+}
+
+static void handle_button(io_button_event_t button)
+{
+    if (button == IO_BTN_PRESS) {
+        /* Naciśnięcie w trakcie ruchu to ręczne zatrzymanie, od razu przy
+         * wciśnięciu. Wynik ABORTED przyjdzie zwykłym zdarzeniem z lock_ctrl. */
+        s_series_aborted = s_moving;
+        if (s_moving) {
+            ESP_LOGI(TAG, "przycisk w trakcie ruchu: przerywam");
+            lock_ctrl_abort();
+        }
+        return;
+    }
+    /* Bez wyścigu: PRESS i gest tej samej serii idą jedną kolejką, w kolejności
+     * wysłania, więc flaga zawsze dotyczy serii, z której pochodzi gest. */
+    if (s_series_aborted) {
+        ESP_LOGI(TAG, "gest z serii, która przerwała ruch: pomijam");
+        return;
+    }
+    switch (button) {
+    case IO_BTN_X1_SHORT:
+        start_motion(LOCK_TARGET_LOCKED);
+        break;
+    case IO_BTN_X2_SHORT:
+        start_motion(LOCK_TARGET_UNLOCKED);
+        break;
+    case IO_BTN_X2_LONG:
+        ESP_LOGI(TAG, "X2 3 s: okno parowania (jeszcze bez modułu auth)");
+        break;
+    case IO_BTN_BOTH_LONG:
+        ESP_LOGI(TAG, "oba 10 s: reset listy użytkowników (jeszcze bez modułu auth)");
+        break;
+    case IO_BTN_PRESS:
+        break;      /* obsłużony wyżej */
+    }
+}
+
+static void handle_io(const io_event_t *ev)
+{
+    switch (ev->type) {
+    case IO_EV_BUTTON:
+        handle_button(ev->button);
+        break;
+    case IO_EV_BATTERY:
+    case IO_EV_POWER:
+        break;      /* kawałek 3: io jeszcze ich nie wysyła */
+    }
 }
 
 static void handle_motion_done(const lock_motion_report_t *report)
@@ -157,8 +203,8 @@ static void core_task(void *arg)
         case EV_MOTION_DONE:
             handle_motion_done(&ev.motion);
             break;
-        case EV_BUTTON:
-            handle_button(ev.button);
+        case EV_IO:
+            handle_io(&ev.io);
             break;
         }
     }
@@ -191,12 +237,13 @@ void core_on_motion_done(const lock_motion_report_t *report, void *ctx)
     xQueueSend(s_queue, &ev, portMAX_DELAY);
 }
 
-void core_on_button(core_button_t button)
+void core_on_io_event(const io_event_t *ev, void *ctx)
 {
-    const event_t ev = { .type = EV_BUTTON, .button = button };
-    /* Bez czekania: wołający (pętla przycisków) nie może stanąć,
-     * a zgubione naciśnięcie przy pełnej kolejce niczym nie grozi. */
-    if (xQueueSend(s_queue, &ev, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "kolejka pełna, naciśnięcie pominięte");
+    (void)ctx;
+    const event_t e = { .type = EV_IO, .io = *ev };
+    /* Bez czekania: zadanie io nie może stanąć, bo w tym czasie nie widziałoby
+     * przycisków, a zgubione naciśnięcie przy pełnej kolejce niczym nie grozi. */
+    if (xQueueSend(s_queue, &e, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "kolejka pełna, zdarzenie io pominięte");
     }
 }

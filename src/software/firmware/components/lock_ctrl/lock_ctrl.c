@@ -4,7 +4,7 @@
  * Kawałek 1: stan bezpieczny wyjść, kanały ADC, odczyt pozycji z potencjometru.
  * Kawałek 2: zadanie modułu, move/abort, sekwencja boost → sprzęgło → silnik,
  *            koniec ruchu po dojechaniu, limicie czasu, przerwaniu lub awarii POT.
- * Kawałek 3: zablokowanie wykrywane z postępu POT, nadmierny prąd z IPROPI,
+ * Kawałek 3: zablokowanie wykrywane z postępu POT, nadmierny prąd z ISEN,
  *            szczyt prądu w raporcie.
  * Później:   kanały, kalibracja i uśrednianie ADC przeniesione do adc_shared,
  *            bo z ADC1 korzysta też io (VBAT).
@@ -296,7 +296,7 @@ static void lock_ctrl_task(void *arg)
         r.result = motion_execute(target, &r.peak_isen_mv);
 
         /* Jedyne miejsce wyłączenia napędu po ruchu, wspólne dla każdego wyniku.
-         * IN1=IN2=1 to w DRV8251A hamowanie: zwiera uzwojenie silnika. */
+         * IN1=IN2=1 to w DRV8251 hamowanie: zwiera uzwojenie silnika. */
         gpio_set_level(PIN_MOTOR_IN1, 1);
         gpio_set_level(PIN_MOTOR_IN2, 1);
         vTaskDelay(pdMS_TO_TICKS(BRAKE_MS));
@@ -308,7 +308,7 @@ static void lock_ctrl_task(void *arg)
         gpio_set_level(PIN_POT_SUPPLY, 0);
         r.duration_ms = (uint32_t)((esp_timer_get_time() - start_us) / 1000);
 
-        ESP_LOGI(TAG, "ruch do %s: %s, POT %u mV, IPROPI szczyt %u mV, %lu ms",
+        ESP_LOGI(TAG, "ruch do %s: %s, POT %u mV, ISEN szczyt %u mV, %lu ms",
                  target == LOCK_TARGET_LOCKED ? "LOCKED" : "UNLOCKED",
                  result_name(r.result), r.final_pot_mv, r.peak_isen_mv,
                  (unsigned long)r.duration_ms);
@@ -335,7 +335,7 @@ esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg, lock_ctrl_done_cb_t done
     s_done_ctx = ctx;
 
     ESP_RETURN_ON_ERROR(adc_shared_input_init(PIN_POT, &s_pot), TAG, "wejście POT");
-    ESP_RETURN_ON_ERROR(adc_shared_input_init(PIN_ISEN, &s_isen), TAG, "wejście IPROPI");
+    ESP_RETURN_ON_ERROR(adc_shared_input_init(PIN_ISEN, &s_isen), TAG, "wejście ISEN");
 
     /* Zadanie tworzymy na końcu: jeśli wcześniejszy krok zawiedzie,
      * nie zostanie zadanie bez skonfigurowanego ADC. */

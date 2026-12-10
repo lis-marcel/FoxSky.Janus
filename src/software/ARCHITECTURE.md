@@ -18,7 +18,7 @@ Każdy moduł to osobny komponent ESP-IDF w `firmware/components/<nazwa>/` z wł
 | core | jedno zadanie z kolejką zdarzeń; główny automat stanów; jedyne miejsce z decyzjami |
 | lock_ctrl | automat napędu: boost, sprzęgło, silnik, pozycja z POT, prąd z ISEN, limity czasu |
 | io | przyciski (gesty), wzorce LED, VBAT, USB_PG, CHG_STAT; kontaktron na razie nieobsługiwany (placeholder) |
-| adc_shared | wspólny ADC1 dla lock_ctrl (POT, IPROPI) i io (VBAT): jednostka, kalibracja kanałów, odczyt w mV pod jednym mutexem; bez własnego zadania i zdarzeń |
+| adc_shared | wspólny ADC1 dla lock_ctrl (POT, ISEN) i io (VBAT): jednostka, kalibracja kanałów, odczyt w mV pod jednym mutexem; bez własnego zadania i zdarzeń |
 | ble_link | GATT (żądanie/odpowiedź), reklamy, MTU |
 | auth | klucz zamka, kod konfiguracyjny, lista użytkowników w NVS, weryfikacja podpisów, nonce, blokada po błędach |
 | net (etap 2) | Wi-Fi + MQTT: połącz, wyślij, rozłącz |

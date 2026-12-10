@@ -1,5 +1,5 @@
 /*
- * adc_shared.h – wspólny dostęp do ADC1 dla lock_ctrl (POT, IPROPI) i io (VBAT).
+ * adc_shared.h – wspólny dostęp do ADC1 dla lock_ctrl (POT, ISEN) i io (VBAT).
  *
  * Sterownik ESP-IDF nie czeka na zajęty przetwornik, tylko od razu zwraca
  * błąd. Bez wspólnej blokady odczyt VBAT mógłby zepsuć odczyt POT w pętli

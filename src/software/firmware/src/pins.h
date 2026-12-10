@@ -12,7 +12,8 @@
 #define PIN_REED        GPIO_NUM_0   /* kontaktron drzwi, pull-up 1M na płytce */
 #define PIN_USB_PG      GPIO_NUM_1   /* zasilanie z USB obecne, aktywne niskim */
 #define PIN_VBAT_SENSE  GPIO_NUM_2   /* ADC, dzielnik 1M/1M z ogniwa, 100n na wejściu ADC */
-#define PIN_ISEN        GPIO_NUM_3   /* ADC, prąd silnika z DRV8251 (ISEN/IPROPI).
+#define PIN_ISEN        GPIO_NUM_3   /* ADC, prąd silnika: napięcie na rezystorze
+                                        pomiarowym na pinie ISEN DRV8251.
                                         NIGDY nie ustawiać jako wyjście. */
 #define PIN_BUTTON1     GPIO_NUM_4   /* aktywny niskim, pull-up 10k, budzi z deep sleep */
 #define PIN_BUTTON2     GPIO_NUM_5   /* aktywny niskim, pull-up 10k, budzi z deep sleep */

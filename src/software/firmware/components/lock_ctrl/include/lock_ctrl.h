@@ -1,6 +1,7 @@
 /*
  * lock_ctrl.h – napęd zamka: przetwornica 12 V, sprzęgło elektromagnetyczne,
- * silnik (DRV8251A), pozycja gałki z potencjometru, prąd silnika z IPROPI.
+ * silnik (DRV8251), pozycja gałki z potencjometru, prąd silnika z ISEN
+ * (napięcie na rezystorze pomiarowym między ISEN a masą).
  *
  * Moduł nie podejmuje decyzji (kto może otworzyć, kiedy). Wykonuje jeden ruch
  * na polecenie i zgłasza wynik przez callback. Decyzje są w core.
@@ -42,7 +43,7 @@ typedef struct {
     lock_pos_t final_pos;    /* odczyt po zwolnieniu sprzęgła, już bez napędu */
     uint16_t final_pot_mv;   /* do kalibracji krańców w testach przekładni */
     uint32_t duration_ms;    /* do testów wydajnościowych i strojenia limitów */
-    uint16_t peak_isen_mv;   /* w mV, bo przelicznik na mA zależy od R_IPROPI */
+    uint16_t peak_isen_mv;   /* w mV, bo przelicznik na mA zależy od rezystora na ISEN */
 } lock_motion_report_t;
 
 /* Wywoływany z zadania lock_ctrl. Ma być krótki: tylko wrzucić zdarzenie
@@ -63,7 +64,7 @@ typedef struct {
     /* Wykrywanie zablokowania */
     uint32_t stall_window_ms;       /* w tym oknie odległość do celu musi zmaleć... */
     uint16_t stall_min_progress_mv; /* ...co najmniej o tyle */
-    uint16_t isen_limit_mv;         /* 0 = wyłączone (na razie IPROPI zwarte do masy) */
+    uint16_t isen_limit_mv;         /* 0 = wyłączone (na razie ISEN zwarte do masy) */
     uint32_t isen_blanking_ms;      /* ignorujemy prąd rozruchowy tuż po starcie */
 
     /* Czasy */
@@ -72,7 +73,7 @@ typedef struct {
     uint32_t motion_timeout_ms;     /* twardy limit samego ruchu silnika */
 } lock_ctrl_config_t;
 
-/* Ustawia wyjścia w stan bezpieczny, przygotowuje wejścia POT i IPROPI
+/* Ustawia wyjścia w stan bezpieczny, przygotowuje wejścia POT i ISEN
  * w adc_shared (więc wołać po adc_shared_init), tworzy zadanie modułu. */
 esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg,
                          lock_ctrl_done_cb_t done_cb, void *ctx);

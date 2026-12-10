@@ -9,6 +9,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "io.h"
 #include "lock_ctrl.h"
 
 /* Tworzy kolejkę zdarzeń. Wołać pierwsze, przed init innych modułów,
@@ -22,11 +23,5 @@ esp_err_t core_start(void);
 /* Ma typ lock_ctrl_done_cb_t: main podaje ją do lock_ctrl_init. */
 void core_on_motion_done(const lock_motion_report_t *report, void *ctx);
 
-/* TYMCZASOWE do czasu modułu io: main wykrywa krótkie naciśnięcia
- * i woła tę funkcję. Razem z io zastąpi ją adapter callbacku io
- * z gestami (krótko, X2 3 s, oba 10 s). */
-typedef enum {
-    CORE_BUTTON_X1,
-    CORE_BUTTON_X2,
-} core_button_t;
-void core_on_button(core_button_t button);
+/* Ma typ io_event_cb_t: main podaje ją do io_init. */
+void core_on_io_event(const io_event_t *ev, void *ctx);
