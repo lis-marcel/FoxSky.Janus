@@ -1,0 +1,44 @@
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                             %
+% MOJE PAKIETY, USTAWIENIA ITD                %
+%                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Jednostki fizyczne z polskim przecinkiem dziesiętnym, np. \qty{3,3}{\volt}, \qty{0,24}{\newton\metre}
+\usepackage{siunitx}
+\sisetup{output-decimal-marker={,}, input-decimal-markers={,.}, per-mode=symbol}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% listingi i fragmenty kodu źródłowego (pakiet listings)
+% % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % % %
+
+\usepackage{listings}
+\lstset{%
+language=C,% firmware w C; dla aplikacji: \begin{lstlisting}[language=Kotlin]
+commentstyle=\textit,%
+identifierstyle=\textsf,%
+keywordstyle=\sffamily\bfseries,%
+tabsize=4,%
+frame=lines,%
+numbers=left,%
+numberstyle=\tiny,%
+numbersep=5pt,%
+breaklines=true,%
+escapeinside={@*}{*@},%
+}
+
+% listings nie zna Kotlina, więc definiujemy minimalny zestaw słów kluczowych
+\lstdefinelanguage{Kotlin}{%
+morekeywords={fun,val,var,class,object,interface,data,sealed,when,if,else,for,while,return,null,true,false,private,override,suspend,import,package,is,as,in},%
+sensitive=true,%
+morecomment=[l]{//},%
+morecomment=[s]{/*}{*/},%
+morestring=[b]",%
+}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%                                             %
+% KONIEC MOICH USTAWIEŃ                       %
+%                                             %
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%

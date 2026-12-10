@@ -1,0 +1,18 @@
+# pliki pomocnicze LaTeX-a
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.out
+*.run.xml
+*.synctex.gz
+*.toc
+*-blx.bib
+_minted-*/
+# gotowy PDF commitujemy świadomie, gdy oddajemy wersję
+main.pdf

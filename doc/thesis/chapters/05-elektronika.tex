@@ -1,0 +1,46 @@
+\chapter{Projekt układu elektronicznego}
+\label{ch:elektronika}
+
+% Szacowana objętość: 10–12 stron.
+% Materiał źródłowy: schemat i PCB (src/pcb), przegląd PCB v1.1, pinout MCU,
+% lista poprawek v1.2 (dokumenty w projekcie Janus w Claude).
+
+\section{Architektura układu}
+% TODO: schemat blokowy: ogniwo → zabezpieczenie → (ładowarka USB-C) →
+% przetwornica 3,3 V dla MCU oraz przetwornica 12 V dla napędu; MCU; driver silnika;
+% sprzęgło; czujniki; LED-y i przyciski.
+
+\section{Mikrokontroler i łączność}
+% TODO: ESP32-C6-MINI-1-H8: BLE i Wi-Fi, antena na module (bez projektowania anteny),
+% programowanie przez natywny USB (USB-C), uzasadnienie wyboru, przypisanie pinów
+% (tabela z pinoutu), piny strap (GPIO8, GPIO9).
+
+\section{Zasilanie}
+% TODO: jedno ogniwo 18650 (rezerwa prądu dla silnika); zabezpieczenie ogniwa
+% po stronie niskiej (układ PCM z rodziny BQ297xx, sprawdzić oznaczenie na schemacie);
+% ładowanie z USB-C (v1.1 bez power path); przetwornica buck-boost 3,3 V (TPS63021);
+% przetwornica boost 12 V dla silnika i sprzęgła (TPS61087) z wyłączaniem przez BOOST_EN;
+% pomiar napięcia ogniwa (dzielnik 1 MΩ/1 MΩ).
+
+\section{Napęd}
+% TODO: driver DRV8251 (tablica stanów IN1/IN2), ograniczenie prądu (VREF, rezystor ISEN),
+% pomiar prądu silnika na GPIO3 jako sposób wykrywania przeskoków i końca ruchu;
+% klucz sprzęgła na tranzystorze AO3400 z rezystorem ściągającym.
+
+\section{Czujniki i interfejs użytkownika}
+% TODO: potencjometr pozycji (zasilanie z GPIO tylko na czas pomiaru),
+% kontaktron drzwi z ochroną wejścia (TVS, filtr RC), przyciski, trzy diody LED
+% aktywne stanem niskim.
+
+\section{Projekt płytki drukowanej}
+% TODO: 4 warstwy (sygnał / GND / zasilanie / sygnał), wymiary ok. 70 × 34 mm,
+% grubość 1,6 mm, rozmieszczenie (antena przy krawędzi, keep-out), prowadzenie
+% ścieżek mocy, produkcja w JLCPCB. Rysunki: widok 3D, warstwy.
+
+\section{Montaż i uruchomienie}
+% TODO: montaż (sprzęt domowy + koło naukowe), uruchamianie etapami,
+% wykryte błędy rewizji v1.1 i sposób ich obejścia.
+
+\section{Zmiany w rewizji v1.2}
+% TODO: power path (BQ24073), zabezpieczenie przed odwrotną polaryzacją (PFET),
+% rozdzielenie VBAT/VSYS, klucz wejścia boosta, pady testowe, kwarc 32 kHz (pobór prądu z BLE).

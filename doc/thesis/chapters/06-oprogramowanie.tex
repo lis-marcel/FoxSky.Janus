@@ -1,0 +1,25 @@
+\chapter{Oprogramowanie}
+\label{ch:oprogramowanie}
+
+% Szacowana objętość: 10–15 stron.
+% Materiał źródłowy: src/software/ARCHITECTURE.md i src/software/protocol.md.
+% Szczegóły formatu ramek: do załącznika, nie do tekstu głównego.
+
+\section{Architektura systemu}
+% TODO: rysunek: aplikacja ↔ BLE ↔ zamek; Home Assistant jako etap rozwojowy.
+% Decyzja: sterowanie wyłącznie lokalnie przez BLE, brak interfejsu sterującego w sieci.
+
+\section{Oprogramowanie wbudowane}
+% TODO: PlatformIO + ESP-IDF; moduły (core, lock_ctrl, io, ble_link, auth);
+% komunikacja zdarzeniami przez kolejkę; diagram stanów lock_ctrl
+% (IDLE → ENGAGE → MOVING → RELEASE → LOCKED/UNLOCKED/JAMMED/UNKNOWN);
+% stan bezpieczny wyjść po starcie.
+
+\section{Protokół komunikacyjny i bezpieczeństwo}
+% TODO: model zagrożeń (tabela); klucze (Keystore, klucz zamka, kod z QR);
+% parowanie właściciela (HMAC z kodem), sesja z nonce i podpisami ECDSA P-256 (diagram sekwencji);
+% dodawanie domowników; świadomie pominięte mechanizmy (Flash Encryption, Secure Boot) i dlaczego.
+
+\section{Aplikacja mobilna}
+% TODO: Kotlin, minSdk 31; warstwy (ble, crypto, protocol, ui);
+% ekrany ze zrzutami: lista zamków, zamek, parowanie, użytkownicy.
