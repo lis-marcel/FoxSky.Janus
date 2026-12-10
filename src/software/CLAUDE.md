@@ -29,7 +29,7 @@ Marcel pisze kod z pomocą AI, ale ma rozumieć każdą linię i obronić ją na
 - Płytka v1.1 nie ma kwarcu 32 kHz (wpływa na pobór prądu w uśpieniu z BLE).
 
 ## Bieżący etap
-Gotowe i przetestowane na płytce: etap 0 (toolchain, wgrywanie, logi), `lock_ctrl`, `adc_shared`, `io` i `core` (przyciski, LED-y, bateria, zasilanie, okno parowania bez auth). Kody wyniku w `protocol.md` ustalone. Następny: `auth`, potem `ble_link`.
+Gotowe i przetestowane na płytce: etap 0 (toolchain, wgrywanie, logi), `lock_ctrl`, `adc_shared`, `io`, `core` (przyciski, LED-y, bateria, zasilanie, okno parowania) i `auth` (tożsamość, lista użytkowników, sesja, role, parowanie; test bez telefonu w tymczasowym `auth_selftest.c`). Następny: `ble_link` i podłączenie auth do core.
 (Marcel aktualizuje tę linię po każdym zamkniętym etapie.)
 
 ## Architektura i protokół (ładowane na starcie)
