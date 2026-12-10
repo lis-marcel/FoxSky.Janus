@@ -10,7 +10,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
-#include "esp_adc/adc_oneshot.h"
 
 typedef enum {
     LOCK_TARGET_LOCKED,
@@ -73,11 +72,9 @@ typedef struct {
     uint32_t motion_timeout_ms;     /* twardy limit samego ruchu silnika */
 } lock_ctrl_config_t;
 
-/* adc: wspólny uchwyt ADC1 utworzony w main (jednostkę tworzy się tylko raz).
- * Ustawia wyjścia w stan bezpieczny, konfiguruje kanały POT i IPROPI,
- * tworzy zadanie modułu. */
+/* Ustawia wyjścia w stan bezpieczny, przygotowuje wejścia POT i IPROPI
+ * w adc_shared (więc wołać po adc_shared_init), tworzy zadanie modułu. */
 esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg,
-                         adc_oneshot_unit_handle_t adc,
                          lock_ctrl_done_cb_t done_cb, void *ctx);
 
 /* Zleca ruch i od razu wraca; wynik przyjdzie w done_cb.

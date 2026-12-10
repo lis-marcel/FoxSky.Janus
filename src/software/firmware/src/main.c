@@ -9,10 +9,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
-#include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
 
 #include "pins.h"
+#include "adc_shared.h"
 #include "core.h"
 #include "lock_ctrl.h"
 
@@ -67,18 +67,16 @@ static void test_buttons_init(void)
 void app_main(void)
 {
     /*
-     * ADC1 to jeden przetwornik dla POT, IPROPI i VBAT; jego uchwyt da się
-     * utworzyć tylko raz, więc robi to main i rozdaje modułom.
+     * ADC1 to jeden przetwornik dla POT, IPROPI i VBAT. Jednostkę i mutex
+     * trzyma adc_shared, więc startuje przed modułami, które czytają ADC.
      * Zanim lock_ctrl_init ustawi wyjścia, napęd i tak stoi: R30 i R21
      * ściągają BOOST_EN i bramkę sprzęgła do masy, a bez 12 V silnik nie ruszy.
      */
-    adc_oneshot_unit_handle_t adc;
-    const adc_oneshot_unit_init_cfg_t adc_cfg = { .unit_id = ADC_UNIT_1 };
-    ESP_ERROR_CHECK(adc_oneshot_new_unit(&adc_cfg, &adc));
+    ESP_ERROR_CHECK(adc_shared_init());
 
     /* Kolejność z core.h: kolejka przed modułami, zadanie core po nich. */
     ESP_ERROR_CHECK(core_init());
-    ESP_ERROR_CHECK(lock_ctrl_init(&k_lock_cfg, adc, core_on_motion_done, NULL));
+    ESP_ERROR_CHECK(lock_ctrl_init(&k_lock_cfg, core_on_motion_done, NULL));
     ESP_ERROR_CHECK(core_start());
 
     leds_init();

@@ -6,6 +6,8 @@
  *            koniec ruchu po dojechaniu, limicie czasu, przerwaniu lub awarii POT.
  * Kawałek 3: zablokowanie wykrywane z postępu POT, nadmierny prąd z IPROPI,
  *            szczyt prądu w raporcie.
+ * Później:   kanały, kalibracja i uśrednianie ADC przeniesione do adc_shared,
+ *            bo z ADC1 korzysta też io (VBAT).
  */
 #include "lock_ctrl.h"
 
@@ -14,13 +16,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
-#include "esp_adc/adc_cali.h"
-#include "esp_adc/adc_cali_scheme.h"
 #include "esp_check.h"          /* ESP_RETURN_ON_*: zaloguj błąd i wyjdź w jednej linii */
 #include "esp_log.h"
 #include "esp_rom_sys.h"        /* esp_rom_delay_us(): czekanie krótsze niż takt FreeRTOS */
 #include "esp_timer.h"          /* czas w µs: takt FreeRTOS (10 ms) jest za zgrubny na limity */
 
+#include "adc_shared.h"
 #include "pins.h"
 
 static const char *TAG = "lock_ctrl";
@@ -28,11 +29,6 @@ static const char *TAG = "lock_ctrl";
 /* Suwak idzie przez R14 4k7 na C7 47n; z rezystancją samego potencjometru
  * (do 2,5k) stała czasowa to ok. 0,35 ms. 2 ms to ponad 5 stałych czasowych. */
 #define POT_SETTLE_US   2000
-/* Pojedynczy odczyt ADC w C6 szumi na kilka mV; średnia z kilku próbek
- * wystarcza, a trwa ułamek milisekundy. */
-#define ADC_SAMPLES     8
-/* Jedyne tłumienie obejmujące pełny zakres napięć z potencjometru. */
-#define ADC_ATTEN       ADC_ATTEN_DB_12
 /* Hamowanie przed wybiegiem, żeby gałka mniej przejeżdżała cel. Do strojenia. */
 #define BRAKE_MS        50
 /* ESP_LOGI z formatowaniem potrzebuje ok. 2 kB stosu; reszta to zapas. */
@@ -44,11 +40,8 @@ static const char *TAG = "lock_ctrl";
 /* Stan modułu w zmiennych statycznych, a nie w obiekcie przekazywanym przez
  * uchwyt: płytka ma jeden napęd, więc druga instancja nie ma sensu. */
 static lock_ctrl_config_t s_cfg;   /* kopia, żeby wywołujący nie musiał trzymać swojej */
-static adc_oneshot_unit_handle_t s_adc;
-static adc_channel_t s_pot_chan;
-static adc_channel_t s_isen_chan;
-static adc_cali_handle_t s_pot_cali;
-static adc_cali_handle_t s_isen_cali;
+static adc_input_t s_pot;
+static adc_input_t s_isen;
 /* Funkcje API odrzucają wywołania przed init: bez kanałów ADC i zadania
  * nie byłoby czym czytać pozycji ani kto miałby wykonać ruch. */
 static bool s_initialized;
@@ -125,51 +118,6 @@ static bool config_is_valid(const lock_ctrl_config_t *c)
     return c->isen_limit_mv == 0 || c->isen_blanking_ms < c->motion_timeout_ms;
 }
 
-/* Przygotowuje jeden kanał na wspólnym uchwycie ADC1 z main. Konfiguracja
- * kanału nie tworzy nowej jednostki, więc nie koliduje z innymi modułami. */
-static esp_err_t adc_channel_init(gpio_num_t pin, adc_channel_t *chan, adc_cali_handle_t *cali)
-{
-    adc_unit_t unit;
-    /* Kanał wyznaczamy z numeru pinu, żeby jedynym źródłem pinów był pins.h. */
-    ESP_RETURN_ON_ERROR(adc_oneshot_io_to_channel(pin, &unit, chan), TAG,
-                        "GPIO%d nie jest wejściem ADC", pin);
-    ESP_RETURN_ON_FALSE(unit == ADC_UNIT_1, ESP_ERR_INVALID_ARG, TAG,
-                        "GPIO%d nie należy do ADC1", pin);
-
-    const adc_oneshot_chan_cfg_t chan_cfg = {
-        .atten = ADC_ATTEN,
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-    };
-    ESP_RETURN_ON_ERROR(adc_oneshot_config_channel(s_adc, *chan, &chan_cfg), TAG,
-                        "konfiguracja kanału GPIO%d", pin);
-
-    /* C6 kompensuje przesunięcie zera osobno dla każdego kanału,
-     * dlatego każdy kanał ma własny uchwyt kalibracji. */
-    const adc_cali_curve_fitting_config_t cali_cfg = {
-        .unit_id = ADC_UNIT_1,
-        .chan = *chan,
-        .atten = ADC_ATTEN,
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-    };
-    return adc_cali_create_scheme_curve_fitting(&cali_cfg, cali);
-}
-
-/* Wynik w mV po kalibracji, nie surowe kody ADC: krańce w konfiguracji
- * są w mV, więc nie zależą od egzemplarza układu. */
-static esp_err_t adc_read_mv(adc_channel_t chan, adc_cali_handle_t cali, uint16_t *out_mv)
-{
-    /* int wystarcza: 8 próbek po najwyżej ok. 3300 mV to ok. 26 400. */
-    int sum = 0;
-    for (int i = 0; i < ADC_SAMPLES; i++) {
-        int mv;
-        ESP_RETURN_ON_ERROR(adc_oneshot_get_calibrated_result(s_adc, cali, chan, &mv), TAG,
-                            "odczyt ADC");
-        sum += mv;
-    }
-    *out_mv = (uint16_t)(sum / ADC_SAMPLES);
-    return ESP_OK;
-}
-
 static lock_pos_t classify_pot(uint16_t mv)
 {
     /* Awaria sprawdzana pierwsza: strefa tolerancji krańca może sięgać poza
@@ -186,11 +134,11 @@ static lock_pos_t classify_pot(uint16_t mv)
     return LOCK_POS_UNKNOWN;
 }
 
-/* Wymaga włączonego POT_SUPPLY. Błąd ADC traktujemy jak awarię POT:
- * w obu przypadkach nie znamy pozycji, więc nie wolno kręcić. */
+/* Wymaga włączonego POT_SUPPLY. Błąd ADC (także zbyt długo zajęty ADC1)
+ * traktujemy jak awarię POT: nie znamy pozycji, więc nie wolno kręcić. */
 static bool pot_sample(uint16_t *mv)
 {
-    return adc_read_mv(s_pot_chan, s_pot_cali, mv) == ESP_OK &&
+    return adc_shared_read_mv(&s_pot, mv) == ESP_OK &&
            classify_pot(*mv) != LOCK_POS_FAULT;
 }
 
@@ -213,7 +161,7 @@ static bool wait_ms_or_abort(uint32_t ms)
 static bool isen_too_high(uint16_t *peak_mv)
 {
     uint16_t mv = 0;
-    const bool ok = adc_read_mv(s_isen_chan, s_isen_cali, &mv) == ESP_OK;
+    const bool ok = adc_shared_read_mv(&s_isen, &mv) == ESP_OK;
     if (ok && mv > *peak_mv) {
         *peak_mv = mv;
     }
@@ -372,8 +320,7 @@ static void lock_ctrl_task(void *arg)
     }
 }
 
-esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg, adc_oneshot_unit_handle_t adc,
-                         lock_ctrl_done_cb_t done_cb, void *ctx)
+esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg, lock_ctrl_done_cb_t done_cb, void *ctx)
 {
     /* Drugie wywołanie w trakcie ruchu wyłączyłoby napęd za plecami automatu. */
     ESP_RETURN_ON_FALSE(!s_initialized, ESP_ERR_INVALID_STATE, TAG, "już zainicjalizowany");
@@ -381,15 +328,14 @@ esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg, adc_oneshot_unit_handle_
      * nie zostawi napędu w nieznanym stanie. */
     outputs_safe_init();
 
-    ESP_RETURN_ON_FALSE(cfg && adc && done_cb, ESP_ERR_INVALID_ARG, TAG, "brak argumentu");
+    ESP_RETURN_ON_FALSE(cfg && done_cb, ESP_ERR_INVALID_ARG, TAG, "brak argumentu");
     ESP_RETURN_ON_FALSE(config_is_valid(cfg), ESP_ERR_INVALID_ARG, TAG, "błędna konfiguracja");
     s_cfg = *cfg;
-    s_adc = adc;
     s_done_cb = done_cb;
     s_done_ctx = ctx;
 
-    ESP_RETURN_ON_ERROR(adc_channel_init(PIN_POT, &s_pot_chan, &s_pot_cali), TAG, "kanał POT");
-    ESP_RETURN_ON_ERROR(adc_channel_init(PIN_ISEN, &s_isen_chan, &s_isen_cali), TAG, "kanał IPROPI");
+    ESP_RETURN_ON_ERROR(adc_shared_input_init(PIN_POT, &s_pot), TAG, "wejście POT");
+    ESP_RETURN_ON_ERROR(adc_shared_input_init(PIN_ISEN, &s_isen), TAG, "wejście IPROPI");
 
     /* Zadanie tworzymy na końcu: jeśli wcześniejszy krok zawiedzie,
      * nie zostanie zadanie bez skonfigurowanego ADC. */
@@ -446,7 +392,7 @@ esp_err_t lock_ctrl_read_position(lock_pos_t *pos, uint16_t *pot_mv)
     /* Aktywne czekanie, bo przy FREERTOS_HZ=100 najkrótszy vTaskDelay to 10 ms. */
     esp_rom_delay_us(POT_SETTLE_US);
     uint16_t mv = 0;
-    const esp_err_t err = adc_read_mv(s_pot_chan, s_pot_cali, &mv);
+    const esp_err_t err = adc_shared_read_mv(&s_pot, &mv);
     gpio_set_level(PIN_POT_SUPPLY, 0);
     ESP_RETURN_ON_ERROR(err, TAG, "odczyt POT");
 
