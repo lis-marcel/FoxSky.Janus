@@ -45,10 +45,23 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontakt
 - Wykrywanie gestów (drgania styków, czas przytrzymania) robi io, a znaczenie gestów ustala core.
 
 ### Diody, bateria, zasilanie
-- LED-y aktywne niskim: D1 niebieska (LED1), D2 zielona (LED2), D3 czerwona (LED3). io udostępnia wzorce (wyłączona, włączona, miganie wolne, miganie szybkie), a znaczenie kolorów ustala core.
-- Ogniwo 18650 chronione przez BQ29728. io mierzy napięcie co 60 s i przelicza je na procent według kilku punktów krzywej Li-ion: 3,0 V = 0 %, 4,2 V = 100 %. Próg niskiej baterii ustala core.
+- LED-y aktywne niskim: D1 niebieska (LED1), D2 zielona (LED2), D3 czerwona (LED3). io udostępnia wzorce (wyłączona, włączona, miganie wolne, miganie szybkie), a znaczenie kolorów ustala core:
+
+| Sytuacja | LED |
+|---|---|
+| spoczynek na baterii | wszystkie zgaszone (oszczędność energii) |
+| ruch trwa | zielona miga szybko |
+| ruch udany | zielona świeci 1 s |
+| ruch nieudany (zablokowanie, awaria POT) albo odmowa ruchu przy niskiej baterii | czerwona miga szybko 2 s |
+| okno parowania (60 s po przytrzymaniu X2) | niebieska miga wolno |
+| reset listy użytkowników (oba przyciski 10 s) | niebieska i czerwona świecą 2 s |
+| USB podłączone | zielona miga wolno w trakcie ładowania, świeci po naładowaniu |
+
+- Ogniwo 18650 chronione przez BQ29728: odcina ogniwo, gdy napięcie spadnie poniżej 2,8 V na dłużej niż 144 ms. Wtedy gaśnie cały zamek, także pod obciążeniem silnika.
+- Dlatego core odmawia ruchu, gdy ostatni pomiar w spoczynku jest poniżej 3,3 V albo pomiaru jeszcze nie ma. 0,5 V zapasu ma pokryć spadek napięcia pod obciążeniem; próg poprawimy po pomiarze tego spadku w trakcie prawdziwego ruchu.
+- io mierzy napięcie co 60 s i przelicza je na procent według kilku punktów krzywej Li-ion: 3,0 V = 0 %, 4,2 V = 100 %. Punkty pośrednie są przybliżone, do poprawienia po pomiarze rozładowania naszego ogniwa. Próg niskiej baterii ustala core.
 - Procent jest przybliżony: w trakcie ładowania zawyżony (mierzymy napięcie ładowania), a w trakcie ruchu zaniżony (spadek pod obciążeniem). Dlatego core pomija pomiary z czasu ruchu.
-- Ładowarka BQ24040: USB_PG (zasilanie z USB obecne) i CHG_STAT (trwa ładowanie), oba aktywne niskim, z pull-upami na płytce.
+- Ładowarka BQ24040: USB_PG (zasilanie z USB obecne) i CHG_STAT (trwa ładowanie), oba aktywne niskim, z pull-upami na płytce. CHG_STAT jest niski tylko w trakcie cyklu ładowania. Po zakończeniu ładowania, po upływie limitu czasu ładowarki i przy braku ogniwa jest wysoki. Doładowania po spadku napięcia o 100 mV nie są sygnalizowane.
 - Kontaktron (PIN_REED): placeholder. Nie wiadomo, czy zostanie, więc io go nie konfiguruje.
 - Przerwanie GPIO budzi zadanie io. Tylko w trakcie aktywności io próbkuje wejścia co 10 ms, a potem znowu śpi. Przy uśpieniu zamek będą budzić te same piny.
 

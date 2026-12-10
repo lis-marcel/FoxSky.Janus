@@ -19,6 +19,7 @@ Status: szkic do wspólnego przeglądu. Zmiany protokołu zawsze najpierw tutaj,
   - `RSP` (notify): zamek → telefon
 - Telefon po połączeniu negocjuje MTU 247.
 - Ramka: `ver u8 | type u8 | len u16 | payload[len]`, `ver = 1`.
+- Ramka niezgodna z protokołem (zła wersja, typ nieoczekiwany w danym kroku, zła długość) kończy się zerwaniem połączenia bez odpowiedzi. Uczciwy telefon takiej ramki nie wyśle, więc nie ma komu wyjaśniać błędu.
 
 ## Tożsamość zamka
 Przy pierwszym uruchomieniu zamek generuje:
@@ -42,6 +43,8 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 - `tag_L = HMAC-SHA256(code, "L" ‖ T)`: telefon sprawdza, że rozmawia z zamkiem znającym kod.
 - `tag_P = HMAC-SHA256(code, "P" ‖ T)`, `sig_P = Sign(sk_P, "JANUS-PAIR" ‖ T)`: zamek sprawdza, że telefon zna kod i ma klucz prywatny.
 - Po sukcesie zamek zapisuje telefon jako OWNER.
+- `status` przyjmuje kody z sekcji „Kody wyniku”: OK, AUTH_FAILED (zły `tag_P` albo `sig_P`), PAIRING_CLOSED, INTERNAL_ERROR. `user_id` ma znaczenie tylko przy OK, inaczej 0.
+- PAIR_REQ poza oknem parowania albo przy niepustej liście: zamek od razu odpowiada PAIR_RESULT z PAIRING_CLOSED (zamiast PAIR_RESP).
 
 ## Sesja (każda komenda)
 
@@ -50,25 +53,58 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 | 1 | T→Z | HELLO | `user_id u8`, `n_P` (16 B) |
 | 2 | Z→T | CHALLENGE | `n_L` (16 B) |
 | 3 | T→Z | COMMAND | `cmd u8`, `args`, `sig_P` |
-| 4 | Z→T | RESULT | `result u8`, `status`, `sig_L` |
+| 4 | Z→T | RESULT | `result u8`, `status` (4 B), `data_len u8`, `data`, `sig_L` |
 
 - `sig_P = Sign(sk_P, "JANUS-CMD" ‖ lock_id ‖ n_P ‖ n_L ‖ cmd ‖ args)`
-- `sig_L = Sign(sk_L, "JANUS-RES" ‖ n_P ‖ n_L ‖ cmd ‖ result ‖ status)`
-- `n_L` pochodzi ze sprzętowego RNG, obsługuje jedną komendę i wygasa po 5 s.
+- `sig_L = Sign(sk_L, "JANUS-RES" ‖ n_P ‖ n_L ‖ cmd ‖ result ‖ status ‖ data_len ‖ data)`
+- `n_L` pochodzi ze sprzętowego RNG, obsługuje jedną komendę i wygasa po 5 s (liczone do odebrania COMMAND).
+
+### RESULT
+- Zamek podpisuje każdy RESULT, także odmowę. Telefon odrzuca każdą odpowiedź bez poprawnego `sig_L`, więc nie potrzebuje osobnych reguł dla kodów błędu.
+- `status` jest wypełniony tylko po poprawnym podpisie komendy. Przy AUTH_FAILED, EXPIRED i LOCKED_OUT to 4 bajty zer.
+- `data` jest niepusta tylko przy OK, i to tylko dla ADD_USER i LIST_USERS (patrz tabela komend). W pozostałych przypadkach `data_len = 0`.
+- Na LOCK i UNLOCK zamek odpowiada dopiero po zakończeniu ruchu, ze statusem odczytanym po ruchu. Telefon czeka na RESULT do ok. 3,5 s.
+- Największy RESULT (LIST_USERS z 8 użytkownikami): 1 + 4 + 1 + 152 + 72 = 230 B payloadu, mieści się w MTU 247.
 
 ### Komendy
 
-| cmd | Nazwa | Rola | args |
+| cmd | Nazwa | Rola | args | `data` przy OK |
+|---|---|---|---|---|
+| 0x01 | GET_STATUS | każda | – | – |
+| 0x02 | LOCK | każda | – | – |
+| 0x03 | UNLOCK | każda | – | – |
+| 0x10 | ADD_USER | OWNER, ADMIN | `pk`, `role u8`, `name_len u8`, `name` (UTF-8, do 16 B) | `user_id u8` (nadany) |
+| 0x11 | REMOVE_USER | OWNER, ADMIN | `user_id u8` | – |
+| 0x12 | LIST_USERS | OWNER, ADMIN | – | dla każdego zajętego miejsca: `user_id u8`, `role u8`, `name_len u8`, `name` (bez kluczy publicznych) |
+
+### Kody wyniku
+Jedna tabela dla `result` w RESULT i `status` w PAIR_RESULT. Zakresy: 0x0_ autoryzacja, 0x1_ ruch, 0x2_ użytkownicy, 0x3_ parowanie, więc nowe kody dopisujemy bez przenumerowania.
+
+| Kod | Nazwa | Kiedy | `status` |
 |---|---|---|---|
-| 0x01 | GET_STATUS | każda | – |
-| 0x02 | LOCK | każda | – |
-| 0x03 | UNLOCK | każda | – |
-| 0x10 | ADD_USER | OWNER, ADMIN | `pk`, `role u8`, `name_len u8`, `name` (UTF-8, do 16 B) |
-| 0x11 | REMOVE_USER | OWNER, ADMIN | `user_id u8` |
-| 0x12 | LIST_USERS | OWNER, ADMIN | – |
+| 0x00 | OK | komenda wykonana; przy LOCK i UNLOCK gałka dojechała do celu albo już tam stała | tak |
+| 0x01 | AUTH_FAILED | nieznany `user_id` albo błędny podpis (celowo jeden kod); w parowaniu zły `tag_P` albo `sig_P` | zera |
+| 0x02 | EXPIRED | `n_L` wygasł albo został już użyty; nie liczy się do blokady, telefon może od razu zacząć od HELLO | zera |
+| 0x03 | LOCKED_OUT | trwa blokada po błędnych podpisach; zamek nie sprawdza podpisu | zera |
+| 0x04 | FORBIDDEN | podpis poprawny, rola nie pozwala na komendę | tak |
+| 0x05 | BAD_REQUEST | podpis poprawny, komenda nieznana albo złe `args` | tak |
+| 0x10 | BUSY | trwa ruch (z przycisku albo z innej sesji); dotyczy każdej komendy | tak, `lock` = UNKNOWN |
+| 0x11 | LOW_BATTERY | odmowa ruchu: ogniwo poniżej 3,3 V albo brak pomiaru | tak |
+| 0x12 | MOTION_FAILED | ruch nie dojechał do celu (zablokowanie, nadmierny prąd, limit czasu, błąd potencjometru); powód widać w `lock` (JAMMED albo FAULT) | tak |
+| 0x13 | ABORTED | ruch przerwany przyciskiem na zamku | tak |
+| 0x20 | USERS_FULL | ADD_USER przy zajętych wszystkich 8 miejscach | tak |
+| 0x21 | USER_EXISTS | ADD_USER z kluczem, który już jest na liście | tak |
+| 0x22 | NO_SUCH_USER | REMOVE_USER z `user_id`, pod którym nikogo nie ma | tak |
+| 0x30 | PAIRING_CLOSED | PAIR_REQ poza oknem parowania albo przy niepustej liście | (tylko PAIR_RESULT) |
+| 0xFF | INTERNAL_ERROR | błąd po stronie zamka, np. nieudany zapis do NVS | tak |
+
+Kolejność sprawdzania w zamku, gdy pasuje kilka kodów: LOCKED_OUT → EXPIRED → AUTH_FAILED → BAD_REQUEST (nieznana komenda) → FORBIDDEN → BAD_REQUEST (złe `args`) → BUSY → LOW_BATTERY (tylko LOCK i UNLOCK) → wykonanie.
 
 ### Status (4 B)
 `lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED, 4 FAULT), `door u8` (0 CLOSED, 1 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
+
+- `battery`: przybliżenie z napięcia ogniwa (3,0 V = 0 %, 4,2 V = 100 %), z ostatniego pomiaru poza ruchem silnika. W trakcie ładowania zawyżone.
+- bit 0 `flags`: trwa cykl ładowania (wyjście CHG ładowarki). Po naładowaniu bit gaśnie, mimo że USB jest dalej podłączone.
 
 `lock` jest zawsze liczony z bieżącego odczytu potencjometru:
 - LOCKED / UNLOCKED: gałka stoi na krańcu (także po ręcznym przekręceniu);
@@ -77,7 +113,7 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 - FAULT: odczyt potencjometru poza zakresem montażu, np. urwany przewód. Pozycji nie da się zmierzyć, więc zamek odmawia ruchu.
 
 ## Zasady bezpieczeństwa
-- Nieznany `user_id` i błędny podpis dają tę samą odpowiedź (brak możliwości sprawdzenia, kto jest na liście).
+- Nieznany `user_id` i błędny podpis dają tę samą odpowiedź (brak możliwości sprawdzenia, kto jest na liście). Przy nieznanym `user_id` zamek i tak weryfikuje podpis, na kluczu zastępczym, żeby po czasie odpowiedzi nie dało się poznać, czy `user_id` jest na liście. Oba przypadki liczą się do blokady.
 - Stan zamka zdradzany wyłącznie w RESULT po poprawnym podpisie.
 - Po 5 błędnych podpisach z rzędu globalna blokada na 2^k s (k rośnie do 8).
 - Połączenie dłuższe niż 30 s zamek zrywa.
@@ -85,7 +121,8 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 
 ## Do ustalenia
 - UUID usługi i charakterystyk
-- kody `result` i `status` PAIR_RESULT
+- wartości pola `type` ramki (PAIR_REQ … RESULT)
+- wartości `role` (OWNER, ADMIN, USER) i kto może nadać jaką rolę
 - reklamy BLE: co zamek rozgłasza (nazwa, `lock_id`?)
 - pole `door` w statusie, dopóki kontaktron nie jest obsługiwany (np. nowa wartość UNKNOWN albo usunięcie pola)
 - później: SET_NET_CONFIG (Wi-Fi/MQTT, zaszyfrowane do `pk_L`)

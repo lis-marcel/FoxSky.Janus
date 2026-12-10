@@ -1,17 +1,11 @@
 /*
  * main.c – punkt startowy firmware'u Janusa.
  *
- * app_main inicjalizuje moduły i oddaje decyzje modułowi core.
- * Do kawałka 3 modułu io (LED-y) zostaje tu tymczasowe mruganie LED3.
+ * app_main inicjalizuje moduły i oddaje decyzje modułowi core, po czym
+ * się kończy: dalej pracują zadania modułów.
  */
-#include <stdbool.h>
-
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "driver/gpio.h"
 #include "esp_log.h"
 
-#include "pins.h"
 #include "adc_shared.h"
 #include "core.h"
 #include "io.h"
@@ -42,18 +36,6 @@ static const lock_ctrl_config_t k_lock_cfg = {
     .motion_timeout_ms = 3000,
 };
 
-static void leds_init(void)
-{
-    const gpio_config_t cfg = {
-        .pin_bit_mask = (1ULL << PIN_LED1) | (1ULL << PIN_LED2) | (1ULL << PIN_LED3),
-        .mode = GPIO_MODE_OUTPUT,
-    };
-    gpio_set_level(PIN_LED1, LED_OFF);
-    gpio_set_level(PIN_LED2, LED_OFF);
-    gpio_set_level(PIN_LED3, LED_OFF);
-    ESP_ERROR_CHECK(gpio_config(&cfg));
-}
-
 void app_main(void)
 {
     /*
@@ -72,16 +54,6 @@ void app_main(void)
     ESP_ERROR_CHECK(io_init(core_on_io_event, NULL));
     ESP_ERROR_CHECK(core_start());
 
-    leds_init();
     ESP_LOGI(TAG, "Janus firmware, etap 1: X1 zamyka, X2 otwiera (po puszczeniu), "
                   "wciśnięcie w ruchu przerywa");
-
-    /* TYMCZASOWE do kawałka 3 io: LED3 zmienia stan co 0,5 s jako znak,
-     * że program działa. */
-    bool led_on = false;
-    for (;;) {
-        led_on = !led_on;
-        gpio_set_level(PIN_LED3, led_on ? LED_ON : LED_OFF);
-        vTaskDelay(pdMS_TO_TICKS(500));
-    }
 }
