@@ -20,10 +20,12 @@ Każdy moduł to osobny komponent ESP-IDF w `firmware/components/<nazwa>/` z wł
 | io | przyciski (gesty), wzorce LED, VBAT, USB_PG, CHG_STAT; kontaktron na razie nieobsługiwany (placeholder) |
 | adc_shared | wspólny ADC1 dla lock_ctrl (POT, ISEN) i io (VBAT): jednostka, kalibracja kanałów, odczyt w mV pod jednym mutexem; bez własnego zadania i zdarzeń |
 | ble_link | GATT (żądanie/odpowiedź), reklamy, MTU |
-| auth | klucz zamka, kod konfiguracyjny, lista użytkowników w NVS, weryfikacja podpisów, nonce, blokada po błędach |
+| auth | klucz zamka, kod konfiguracyjny, lista użytkowników w NVS, parowanie, weryfikacja podpisów, nonce, blokada po błędach, role; rozstrzyga, czy komendę wolno wykonać, i podpisuje odpowiedzi; bez własnego zadania |
+| protocol | sam nagłówek: stałe z `protocol.md` (rozmiary, role, komendy, kody wyniku) wspólne dla auth, core i ble_link |
 | net (etap 2) | Wi-Fi + MQTT: połącz, wyślij, rozłącz |
 
-Moduły komunikują się wyłącznie zdarzeniami wysyłanymi do `core` (np. gesty przycisków, CMD_VERIFIED, MOTION_DONE, pomiar baterii). Nie ma stanu współdzielonego między zadaniami.
+Moduły komunikują się wyłącznie zdarzeniami wysyłanymi do `core` (np. gesty przycisków, ramka z BLE, MOTION_DONE, pomiar baterii). Nie ma stanu współdzielonego między zadaniami.
+auth jest biblioteką bez zadania. Jego funkcje woła wyłącznie zadanie core (poza `auth_init` w main): ble_link wrzuca odebraną ramkę do kolejki core, a core pyta auth, czy komendę wolno wykonać. Lista użytkowników, nonce i licznik błędów mają więc jednego właściciela, a auth nie potrzebuje mutexa. Podpis ECDSA wstrzymuje na swój czas core, ale nie ruch, bo pętlę ruchu prowadzi zadanie lock_ctrl.
 Jedynym wspólnym zasobem jest przetwornik ADC1. Sterownik ESP-IDF nie czeka na zajęty przetwornik, tylko od razu zwraca błąd, więc odczyt VBAT mógłby zepsuć odczyt POT w trakcie ruchu. Dlatego wszystkie odczyty idą przez `adc_shared`, który szereguje je mutexem.
 
 ### Automat lock_ctrl
@@ -52,7 +54,7 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontakt
 | spoczynek na baterii | wszystkie zgaszone (oszczędność energii) |
 | ruch trwa | zielona miga szybko |
 | ruch udany | zielona świeci 1 s |
-| ruch nieudany (zablokowanie, awaria POT) albo odmowa ruchu przy niskiej baterii | czerwona miga szybko 2 s |
+| ruch nieudany (zablokowanie, awaria POT), odmowa ruchu przy niskiej baterii, odmowa okna parowania (lista niepusta) albo nieudany reset listy | czerwona miga szybko 2 s |
 | okno parowania (60 s po przytrzymaniu X2) | niebieska miga wolno |
 | reset listy użytkowników (oba przyciski 10 s) | niebieska i czerwona świecą 2 s |
 | USB podłączone | zielona miga wolno w trakcie ładowania, świeci po naładowaniu |
@@ -67,8 +69,10 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontakt
 
 ## Klucze i sekrety
 - Telefon: para P-256 w Android Keystore (nieeksportowalna), opcjonalnie z wymogiem biometrii.
-- Zamek przy pierwszym uruchomieniu generuje parę P-256, `lock_id` (8 B) i kod konfiguracyjny (16 B). Wypisuje `lock_id` i kod przez USB jako treść QR na naklejkę wewnątrz obudowy.
-- NVS (namespace `janus`): klucz zamka, kod, do 8 slotów użytkowników {id, klucz publiczny, rola OWNER/ADMIN/USER, nazwa}.
+- Zamek przy pierwszym uruchomieniu generuje parę P-256, `lock_id` (8 B) i kod konfiguracyjny (16 B). Przy każdym starcie wypisuje `lock_id` i kod przez USB jako treść QR na naklejkę wewnątrz obudowy (format: `protocol.md`).
+- Bez radia sprzętowy RNG w ESP32-C6 daje tylko liczby pseudolosowe. Tożsamość powstaje przed włączeniem BLE, więc auth włącza na ten czas wewnętrzne źródło entropii (`bootloader_random_enable`). To źródło korzysta z SAR ADC, dlatego `auth_init` działa przed `adc_shared_init`.
+- Zamek podpisuje deterministycznym ECDSA (RFC 6979): liczba losowa podpisu wynika z klucza i treści, a nie z RNG. Przy zwykłym ECDSA słaba albo powtórzona liczba losowa zdradza klucz prywatny. Telefon weryfikuje oba warianty tak samo.
+- NVS (namespace `janus`): klucz zamka, `lock_id`, kod, do 8 slotów użytkowników {klucz publiczny, rola OWNER/ADMIN/USER, nazwa}; numer slotu to `user_id`. Role i ich uprawnienia: `protocol.md`.
 - Szczegóły formatów i wiadomości: `protocol.md`.
 
 ## Aplikacja (warstwy)
@@ -80,7 +84,7 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontakt
 - Wydajnościowe: czas od kliknięcia do ruchu, czas weryfikacji podpisu, zasięg BLE, pobór prądu.
 
 ## Ograniczenia
-Atak przekaźnikowy (łagodzony świadomą akcją), pobór prądu bez kwarcu 32 kHz (płytka v1.1), brak zdalnych zaproszeń i dostępu czasowego (zamek nie ma zegara).
+Atak przekaźnikowy (łagodzony świadomą akcją), pobór prądu bez kwarcu 32 kHz (płytka v1.1), brak zdalnych zaproszeń i dostępu czasowego (zamek nie ma zegara). Po utracie telefonu właściciela zostaje reset przyciskami, nowe parowanie i ponowne dodanie wszystkich użytkowników.
 
 ## Na później (nie implementujemy teraz)
 Wi-Fi/MQTT, BTHome, zdalne zaproszenia, szyfrowanie całej sesji, OTA, Flash Encryption + Secure Boot, auto-zamykanie po zamknięciu drzwi.

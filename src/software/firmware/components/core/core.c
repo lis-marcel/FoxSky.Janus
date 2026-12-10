@@ -11,10 +11,13 @@
  *            baterii z czasu ruchu pomijane.
  * Kawałek 4: znaczenie LED-ów, okno parowania (na razie bez auth),
  *            odmowa ruchu przy niskiej baterii.
+ * Kawałek 5 (razem z auth): okno parowania tylko przy pustej liście
+ *            użytkowników, reset z przycisków czyści listę w auth.
  */
 #include "core.h"
 
 #include <stdbool.h>
+#include "auth.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -100,8 +103,8 @@ typedef enum {
 } signal_t;
 static signal_t s_signal;
 static int64_t s_signal_until_ms;
-/* Koniec okna parowania; 0 = okno zamknięte. Warunek pustej listy
- * użytkowników i samo parowanie dojdą z modułem auth. */
+/* Koniec okna parowania; 0 = okno zamknięte. Otwiera się tylko przy pustej
+ * liście użytkowników; samo parowanie przez BLE dojdzie z ble_link. */
 static int64_t s_pairing_until_ms;
 /* Wzorce ostatnio wysłane do io. io_led_set wołamy tylko przy zmianie,
  * żeby nie budzić zadania io bez potrzeby. Zera to IO_LED_OFF, jak w io po starcie. */
@@ -276,14 +279,25 @@ static void handle_button(io_button_event_t button)
         start_motion(LOCK_TARGET_UNLOCKED);
         break;
     case IO_BTN_X2_LONG:
+        /* Parowanie tylko bez właściciela (protocol.md). Odmowę pokazujemy
+         * czerwoną diodą, żeby przytrzymanie nie kończyło się niczym. */
+        if (!auth_users_empty()) {
+            ESP_LOGW(TAG, "X2 3 s: lista użytkowników niepusta, parowanie niedostępne");
+            signal_start(SIGNAL_FAIL, SIGNAL_FAIL_MS);
+            break;
+        }
         /* Ponowne przytrzymanie w otwartym oknie liczy 60 s od nowa. */
         s_pairing_until_ms = now_ms() + PAIRING_WINDOW_MS;
-        ESP_LOGI(TAG, "X2 3 s: okno parowania na %d s (parowanie dojdzie z modułem auth)",
-                 PAIRING_WINDOW_MS / 1000);
+        ESP_LOGI(TAG, "X2 3 s: okno parowania na %d s", PAIRING_WINDOW_MS / 1000);
         break;
     case IO_BTN_BOTH_LONG:
+        /* Przyczynę błędu loguje auth; tu tylko nie udajemy udanego resetu. */
+        if (auth_users_clear() != ESP_OK) {
+            signal_start(SIGNAL_FAIL, SIGNAL_FAIL_MS);
+            break;
+        }
         signal_start(SIGNAL_RESET, SIGNAL_RESET_MS);
-        ESP_LOGI(TAG, "oba 10 s: reset listy użytkowników (jeszcze bez modułu auth)");
+        ESP_LOGI(TAG, "oba 10 s: lista użytkowników wyczyszczona");
         break;
     case IO_BTN_PRESS:
         break;      /* obsłużony wyżej */

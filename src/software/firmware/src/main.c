@@ -5,13 +5,18 @@
  * się kończy: dalej pracują zadania modułów.
  */
 #include "esp_log.h"
+#include "nvs_flash.h"
 
 #include "adc_shared.h"
+#include "auth.h"
 #include "core.h"
 #include "io.h"
 #include "lock_ctrl.h"
 
 static const char *TAG = "janus";
+
+/* TYMCZASOWE: test auth bez telefonu (auth_selftest.c), do usunięcia z ble_link. */
+void auth_selftest_run(void);
 
 /*
  * TYMCZASOWE wartości do pierwszego uruchomienia: krańców jeszcze nie znamy,
@@ -38,6 +43,22 @@ static const lock_ctrl_config_t k_lock_cfg = {
 
 void app_main(void)
 {
+    /*
+     * NVS trzyma tożsamość zamka i listę użytkowników. Przy błędzie nie
+     * kasujemy partycji, jak robią przykłady ESP-IDF: zniknęłyby bez śladu
+     * klucz zamka i właściciel. Lepiej, żeby błąd był widoczny w logu.
+     */
+    ESP_ERROR_CHECK(nvs_flash_init());
+    /*
+     * auth przed adc_shared: przy pierwszym starcie generuje klucz z entropią
+     * z SAR ADC (bootloader_random_enable), co przestawia przetwornik.
+     * adc_shared_init konfiguruje go potem od nowa.
+     */
+    ESP_ERROR_CHECK(auth_init());
+    /* TYMCZASOWE: ok. 8 s przed startem reszty. Napęd w tym czasie stoi,
+     * z tych samych powodów co przed lock_ctrl_init (komentarz niżej). */
+    auth_selftest_run();
+
     /*
      * ADC1 to jeden przetwornik dla POT, ISEN i VBAT. Jednostkę i mutex
      * trzyma adc_shared, więc startuje przed modułami, które czytają ADC.
