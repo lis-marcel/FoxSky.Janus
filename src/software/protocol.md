@@ -29,7 +29,7 @@ Przy pierwszym uruchomieniu zamek generuje:
 `lock_id` i `code` trafiają do kodu QR na naklejce wewnątrz obudowy.
 
 ## Parowanie właściciela
-Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymaniu przycisku przez 3 s.
+Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymaniu przycisku X2 przez 3 s.
 
 | # | Kierunek | Typ | Payload |
 |---|---|---|---|
@@ -68,17 +68,24 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 | 0x12 | LIST_USERS | OWNER, ADMIN | – |
 
 ### Status (4 B)
-`lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED), `door u8` (0 CLOSED, 1 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
+`lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED, 4 FAULT), `door u8` (0 CLOSED, 1 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
+
+`lock` jest zawsze liczony z bieżącego odczytu potencjometru:
+- LOCKED / UNLOCKED: gałka stoi na krańcu (także po ręcznym przekręceniu);
+- JAMMED: gałka stoi między krańcami, ostatni ruch nie dojechał do celu (zablokowanie, nadmierny prąd albo limit czasu), a od tamtej pory zamek nie odczytał gałki na krańcu;
+- UNKNOWN: gałka stoi między krańcami bez nieudanego ruchu (np. przekręcona ręcznie albo ruch przerwany);
+- FAULT: odczyt potencjometru poza zakresem montażu, np. urwany przewód. Pozycji nie da się zmierzyć, więc zamek odmawia ruchu.
 
 ## Zasady bezpieczeństwa
 - Nieznany `user_id` i błędny podpis dają tę samą odpowiedź (brak możliwości sprawdzenia, kto jest na liście).
 - Stan zamka zdradzany wyłącznie w RESULT po poprawnym podpisie.
 - Po 5 błędnych podpisach z rzędu globalna blokada na 2^k s (k rośnie do 8).
 - Połączenie dłuższe niż 30 s zamek zrywa.
-- Reset (przycisk 10 s): czyści listę użytkowników; klucz zamka i kod zostają.
+- Reset (oba przyciski naraz przez 10 s): czyści listę użytkowników; klucz zamka i kod zostają.
 
 ## Do ustalenia
 - UUID usługi i charakterystyk
 - kody `result` i `status` PAIR_RESULT
 - reklamy BLE: co zamek rozgłasza (nazwa, `lock_id`?)
+- pole `door` w statusie, dopóki kontaktron nie jest obsługiwany (np. nowa wartość UNKNOWN albo usunięcie pola)
 - później: SET_NET_CONFIG (Wi-Fi/MQTT, zaszyfrowane do `pk_L`)

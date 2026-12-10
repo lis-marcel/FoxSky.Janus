@@ -11,7 +11,7 @@
 /* --- Wejścia --- */
 #define PIN_REED        GPIO_NUM_0   /* kontaktron drzwi, pull-up 1M na płytce */
 #define PIN_USB_PG      GPIO_NUM_1   /* zasilanie z USB obecne, aktywne niskim */
-#define PIN_VBAT_SENSE  GPIO_NUM_2   /* ADC, dzielnik 1M/1M z ogniwa */
+#define PIN_VBAT_SENSE  GPIO_NUM_2   /* ADC, dzielnik 1M/1M z ogniwa, 100n na wejściu ADC */
 #define PIN_ISEN        GPIO_NUM_3   /* ADC, prąd silnika z DRV8251 (ISEN/IPROPI).
                                         NIGDY nie ustawiać jako wyjście. */
 #define PIN_BUTTON1     GPIO_NUM_4   /* aktywny niskim, pull-up 10k, budzi z deep sleep */
@@ -27,9 +27,10 @@
 #define PIN_MOTOR_IN2   GPIO_NUM_19  /* DRV8251 IN2 */
 
 /* LED-y aktywne niskim: anoda na 3V3, więc 0 = świeci, 1 = zgaszona. */
-#define PIN_LED1        GPIO_NUM_22
-#define PIN_LED2        GPIO_NUM_17  /* RXD0 */
-#define PIN_LED3        GPIO_NUM_16  /* TXD0, miga przy starcie od logów ROM */
+#define PIN_LED1        GPIO_NUM_22  /* D1, niebieska, pin 28 modułu */
+#define PIN_LED2        GPIO_NUM_17  /* D2, zielona, pin 30 modułu (RXD0) */
+#define PIN_LED3        GPIO_NUM_16  /* D3, czerwona, pin 31 modułu (TXD0),
+                                        miga przy starcie od logów ROM */
 
 #define LED_ON   0
 #define LED_OFF  1

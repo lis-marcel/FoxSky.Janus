@@ -7,7 +7,7 @@ Ten plik to tekstowa wersja tablicy z claude.ai (https://claude.ai/artifact/LLFz
 - Najpierw bazowe minimum: napęd, BLE, zabezpieczenia, aplikacja. Wi-Fi/MQTT to etap 2.
 - Etap 2: Wi-Fi tylko do wysyłania statusu do Home Assistant (MQTT). Zamek niczego z sieci nie przyjmuje.
 - Firmware: PlatformIO + ESP-IDF (NimBLE, mbedTLS, NVS). Aplikacja: Android, Kotlin, minSdk 31.
-- Bez automatycznego otwierania. Zamek otwiera się tylko po świadomej akcji w aplikacji (obrona przed atakiem przekaźnikowym).
+- Bez automatycznego otwierania. Zamek otwiera się tylko po świadomej akcji: w aplikacji albo przyciskiem na samym zamku, od wewnątrz (obrona przed atakiem przekaźnikowym).
 - Prototyp bez Flash Encryption i Secure Boot: eFuse'y są nieodwracalne, a zamek trzyma tylko klucze publiczne telefonów.
 
 ## Moduły firmware'u
@@ -17,19 +17,40 @@ Każdy moduł to osobny komponent ESP-IDF w `firmware/components/<nazwa>/` z wł
 |---|---|
 | core | jedno zadanie z kolejką zdarzeń; główny automat stanów; jedyne miejsce z decyzjami |
 | lock_ctrl | automat napędu: boost, sprzęgło, silnik, pozycja z POT, prąd z ISEN, limity czasu |
-| io | przyciski (krótkie/długie), wzorce LED, kontaktron, VBAT, USB_PG, CHG_STAT |
+| io | przyciski (gesty), wzorce LED, VBAT, USB_PG, CHG_STAT; kontaktron na razie nieobsługiwany (placeholder) |
+| adc_shared | wspólny ADC1 dla lock_ctrl (POT, IPROPI) i io (VBAT): jednostka, kalibracja kanałów, odczyt w mV pod jednym mutexem; bez własnego zadania i zdarzeń |
 | ble_link | GATT (żądanie/odpowiedź), reklamy, MTU |
 | auth | klucz zamka, kod konfiguracyjny, lista użytkowników w NVS, weryfikacja podpisów, nonce, blokada po błędach |
 | net (etap 2) | Wi-Fi + MQTT: połącz, wyślij, rozłącz |
 
-Moduły komunikują się wyłącznie zdarzeniami wysyłanymi do `core` (np. BTN_LONG, REED_CHANGED, CMD_VERIFIED, MOTION_DONE, VBAT_LOW). Nie ma stanu współdzielonego między zadaniami.
+Moduły komunikują się wyłącznie zdarzeniami wysyłanymi do `core` (np. gesty przycisków, CMD_VERIFIED, MOTION_DONE, pomiar baterii). Nie ma stanu współdzielonego między zadaniami.
+Jedynym wspólnym zasobem jest przetwornik ADC1. Sterownik ESP-IDF nie czeka na zajęty przetwornik, tylko od razu zwraca błąd, więc odczyt VBAT mógłby zepsuć odczyt POT w trakcie ruchu. Dlatego wszystkie odczyty idą przez `adc_shared`, który szereguje je mutexem.
 
 ### Automat lock_ctrl
-IDLE → ENGAGE (BOOST_EN, sprzęgło) → MOVING (POT, ISEN, limit czasu) → RELEASE → LOCKED / UNLOCKED / JAMMED / UNKNOWN.
+IDLE → ENGAGE (BOOST_EN, sprzęgło) → MOVING (POT, ISEN, limit czasu) → RELEASE → wynik: OK / STALLED / OVERCURRENT / TIMEOUT / POT_FAULT / ABORTED.
+Status JAMMED nie jest wynikiem lock_ctrl: ustala go core na podstawie wyniku ruchu i bieżącej pozycji.
 Gałkę można przekręcić ręcznie, więc pozycja jest zawsze odczytywana z potencjometru, nigdy pamiętana.
 
 ### Status zamka
-lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED; door: CLOSED / OPEN; battery: %; ładowanie: tak/nie.
+lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontaktron na razie nieobsługiwany, patrz `protocol.md`, Do ustalenia); battery: %; ładowanie: tak/nie. Znaczenie wartości `lock`: `protocol.md`, sekcja Status.
+
+### Przyciski (na zamku, od wewnątrz)
+- X1 krótko: zamknij. X2 krótko: otwórz.
+- Naciśnięcie w trakcie ruchu przerywa ruch od razu, przy wciśnięciu, a nie przy puszczeniu. Gest z tego samego naciśnięcia core pomija, żeby po przerwaniu nie ruszył nowy ruch.
+- X2 przez 3 s: okno parowania (tylko przy pustej liście użytkowników). Gest jest zgłaszany jeszcze w trakcie trzymania, żeby core mógł dać znak LED-em.
+- Oba naraz przez 10 s: reset listy użytkowników. Czas liczy się od chwili, gdy wciśnięte są oba.
+- Krótkie naciśnięcie to puszczenie przed upływem 1 s. Liczy się dopiero po puszczeniu przycisku. Dzięki temu przytrzymanie X2 do parowania nie otworzy najpierw zamka, a wciśnięcie obu nie wykona akcji tego, który został wciśnięty pierwszy.
+- Przytrzymanie, które nie stało się ani krótkim naciśnięciem, ani gestem długim (np. X2 puszczony po 2 s), nic nie robi: przerwana próba parowania nie otworzy zamka.
+- Po rozpoznanym geście przyciski są ignorowane, dopóki oba nie zostaną puszczone.
+- Wykrywanie gestów (drgania styków, czas przytrzymania) robi io, a znaczenie gestów ustala core.
+
+### Diody, bateria, zasilanie
+- LED-y aktywne niskim: D1 niebieska (LED1), D2 zielona (LED2), D3 czerwona (LED3). io udostępnia wzorce (wyłączona, włączona, miganie wolne, miganie szybkie), a znaczenie kolorów ustala core.
+- Ogniwo 18650 chronione przez BQ29728. io mierzy napięcie co 60 s i przelicza je na procent według kilku punktów krzywej Li-ion: 3,0 V = 0 %, 4,2 V = 100 %. Próg niskiej baterii ustala core.
+- Procent jest przybliżony: w trakcie ładowania zawyżony (mierzymy napięcie ładowania), a w trakcie ruchu zaniżony (spadek pod obciążeniem). Dlatego core pomija pomiary z czasu ruchu.
+- Ładowarka BQ24040: USB_PG (zasilanie z USB obecne) i CHG_STAT (trwa ładowanie), oba aktywne niskim, z pull-upami na płytce.
+- Kontaktron (PIN_REED): placeholder. Nie wiadomo, czy zostanie, więc io go nie konfiguruje.
+- Przerwanie GPIO budzi zadanie io. Tylko w trakcie aktywności io próbkuje wejścia co 10 ms, a potem znowu śpi. Przy uśpieniu zamek będą budzić te same piny.
 
 ## Klucze i sekrety
 - Telefon: para P-256 w Android Keystore (nieeksportowalna), opcjonalnie z wymogiem biometrii.
