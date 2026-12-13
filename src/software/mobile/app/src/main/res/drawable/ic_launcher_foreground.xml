@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kłódka. Płótno 108 × 108 dp; system przycina ikonę do środkowych 66 dp,
+     więc kształty mieszczą się w zakresie 37–71 dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- kabłąk -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M44,53 L44,44 A10,10 0 0 1 64,44 L64,53"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="5" />
+    <!-- korpus -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,52 H68 A3,3 0 0 1 71,55 V73 A3,3 0 0 1 68,76 H40 A3,3 0 0 1 37,73 V55 A3,3 0 0 1 40,52 Z" />
+    <!-- dziurka na klucz, w kolorze tła; koło i prostokąt osobno, żeby
+         ich część wspólna nie wypadła jako dziura przy regule wypełniania -->
+    <path
+        android:fillColor="#E8590C"
+        android:pathData="M51,62 A3,3 0 1 0 57,62 A3,3 0 1 0 51,62 Z" />
+    <path
+        android:fillColor="#E8590C"
+        android:pathData="M52.5,63 H55.5 V69 H52.5 Z" />
+</vector>

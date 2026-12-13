@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Bez BLE aplikacja nie ma sensu: sklep nie pokaże jej telefonom bez BLE. -->
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="true" />
+
+    <!-- Skanowanie reklam zamka. neverForLocation: nie wyliczamy z BLE położenia,
+         więc Android nie wymaga uprawnienia do lokalizacji. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+
+    <!-- Połączenie GATT z zamkiem. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- allowBackup=false: klucz z Keystore nie trafia do kopii zapasowej, więc
+         odtworzona lista zamków na nowym telefonie zawierałaby zamki, których nie da
+         się otworzyć. Nowy telefon trzeba dodać do zamka od nowa. -->
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
