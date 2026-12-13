@@ -9,6 +9,7 @@
 
 #include "adc_shared.h"
 #include "auth.h"
+#include "ble_link.h"
 #include "core.h"
 #include "io.h"
 #include "lock_ctrl.h"
@@ -17,6 +18,15 @@ static const char *TAG = "janus";
 
 /* TYMCZASOWE: test auth bez telefonu (auth_selftest.c), do usunięcia z ble_link. */
 void auth_selftest_run(void);
+
+/* TYMCZASOWE: zdarzenia ble_link tylko w logu, dopóki nie obsłuży ich core
+ * (kawałek 3 ble_link). Wołane z zadania NimBLE. */
+static void ble_event_log(const ble_link_event_t *ev, void *ctx)
+{
+    (void)ctx;
+    ESP_LOGI(TAG, "ble_link: zdarzenie %d, połączenie %lu", ev->type,
+             (unsigned long)ev->conn_id);
+}
 
 /*
  * TYMCZASOWE wartości do pierwszego uruchomienia: krańców jeszcze nie znamy,
@@ -73,6 +83,10 @@ void app_main(void)
     ESP_ERROR_CHECK(core_init());
     ESP_ERROR_CHECK(lock_ctrl_init(&k_lock_cfg, core_on_motion_done, NULL));
     ESP_ERROR_CHECK(io_init(core_on_io_event, NULL));
+    /* lock_id do reklam bierze main z auth, więc ble_link nie zależy od auth. */
+    uint8_t lock_id[PROTO_LOCK_ID_LEN];
+    auth_lock_id(lock_id);
+    ESP_ERROR_CHECK(ble_link_init(lock_id, ble_event_log, NULL));
     ESP_ERROR_CHECK(core_start());
 
     ESP_LOGI(TAG, "Janus firmware, etap 1: X1 zamyka, X2 otwiera (po puszczeniu), "

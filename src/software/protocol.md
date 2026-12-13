@@ -14,12 +14,55 @@ Status: szkic do wspólnego przeglądu. Zmiany protokołu zawsze najpierw tutaj,
 - Liczby wielobajtowe: little-endian. `‖` oznacza sklejenie bajtów.
 
 ## Transport
-- Jedna usługa GATT (UUID do ustalenia), dwie charakterystyki:
-  - `REQ` (write): telefon → zamek
-  - `RSP` (notify): zamek → telefon
-- Telefon po połączeniu negocjuje MTU 247.
-- Ramka: `ver u8 | type u8 | len u16 | payload[len]`, `ver = 1`.
-- Ramka niezgodna z protokołem (zła wersja, typ nieoczekiwany w danym kroku, zła długość) kończy się zerwaniem połączenia bez odpowiedzi. Uczciwy telefon takiej ramki nie wyśle, więc nie ma komu wyjaśniać błędu.
+- BLE bez parowania i bez szyfrowania łącza (bez SMP). Bezpieczeństwo jest w warstwie aplikacji, a parowanie BLE ze stałym kluczem niczego by do niego nie dodało. Charakterystyki nie wymagają szyfrowania, więc Android nie pokazuje systemowego okna parowania.
+- Zamek przyjmuje jedno połączenie naraz i w jego trakcie się nie rozgłasza. Połączenie trwa najwyżej 30 s (sekcja Zasady bezpieczeństwa), więc po tym czasie zamek znowu jest widoczny. Napastnik w zasięgu może zajmować to jedno połączenie, łącząc się co 30 s od nowa. Przed zagłuszaniem radia i tak nie ma obrony, a przyciski na zamku działają zawsze.
+- Jedna usługa GATT z dwiema charakterystykami:
+
+| Element | UUID | Właściwości |
+|---|---|---|
+| usługa Janus | `3C450001-2DF2-40F5-ABF6-261BE2810E24` | – |
+| `REQ` | `3C450002-2DF2-40F5-ABF6-261BE2810E24` | write (z potwierdzeniem), telefon → zamek |
+| `RSP` | `3C450003-2DF2-40F5-ABF6-261BE2810E24` | notify, zamek → telefon |
+
+- UUID-y są losowe (wersja 4) i różnią się tylko numerem w pierwszej grupie, więc w logach i w nRF Connect od razu widać, która to charakterystyka. Tabela podaje zapis tekstowy, jak w `UUID.fromString`. W powietrzu BLE przesyła UUID od ostatniego bajtu (little-endian).
+- Przed pierwszą ramką telefon negocjuje MTU 247 i włącza powiadomienia `RSP` (CCCD). Wtedy każda ramka mieści się w jednym zapisie i jednym powiadomieniu (największa, RESULT z LIST_USERS, ma 4 + 230 = 234 B, a powiadomienie mieści MTU − 3 = 244 B), więc protokół nie dzieli ramek na części.
+- Ramka: `ver u8 | type u8 | len u16 | payload[len]`, `ver = 1`. Jeden zapis `REQ` i jedno powiadomienie `RSP` to dokładnie jedna ramka.
+- Żądanie i odpowiedź: każda ramka telefonu dostaje dokładnie jedną odpowiedź albo zerwanie połączenia. Telefon wysyła następną ramkę dopiero po odpowiedzi na poprzednią, a zamek nie wysyła nic bez żądania.
+- Ramka niezgodna z protokołem kończy się zerwaniem połączenia bez odpowiedzi. Uczciwy telefon takiej ramki nie wyśle, więc nie ma komu wyjaśniać błędu. Niezgodna jest ramka:
+  - ze złą wersją albo złą długością (`len` różne od długości zapisu minus 4, payload niezgodny z tabelami niżej),
+  - z typem nieznanym, wysyłanym przez zamek albo nieoczekiwanym w danym kroku (np. COMMAND bez HELLO),
+  - wysłana przed odpowiedzią na poprzednią, przy MTU poniżej 247 albo bez włączonych powiadomień `RSP`.
+
+### Typy ramek
+
+| `type` | Nazwa | Kierunek |
+|---|---|---|
+| 0x01 | PAIR_REQ | T→Z |
+| 0x02 | PAIR_RESP | Z→T |
+| 0x03 | PAIR_CONFIRM | T→Z |
+| 0x04 | PAIR_RESULT | Z→T |
+| 0x11 | HELLO | T→Z |
+| 0x12 | CHALLENGE | Z→T |
+| 0x13 | COMMAND | T→Z |
+| 0x14 | RESULT | Z→T |
+
+- Starsza cyfra to zakres, jak w kodach wyniku: 0x0_ parowanie, 0x1_ sesja. Młodsza to numer kroku z tabel w sekcjach Parowanie i Sesja, więc typ nieparzysty wysyła telefon, a parzysty zamek. Nowe wiadomości dopisujemy bez przenumerowania.
+- 0x00 nie jest typem: wyzerowany bufor nie może udawać ramki (tak samo jak przy rolach).
+
+## Reklamy BLE
+Gdy nie ma połączenia, zamek rozgłasza się zawsze (reklama łączliwa, legacy, najwyżej 31 B).
+
+| Gdzie | Pole AD | Treść |
+|---|---|---|
+| reklama (29 B) | Flags (0x01) | 0x06: LE General Discoverable, bez BR/EDR |
+| | Service Data, 128-bit UUID (0x21) | UUID usługi Janus ‖ `lock_id` (8 B, kolejność bajtów jak w QR) |
+| odpowiedź na skanowanie (7 B) | Complete Local Name (0x09) | `Janus`, takie samo w każdym zamku |
+
+- Aplikacja szuka zamka po `lock_id`, który zna z naklejki (parowanie) albo z własnej listy zamków. Na Androidzie: `ScanFilter.Builder().setServiceData(ParcelUuid(uuidUsługi), lockId)`. Bez `lock_id` w reklamie musiałaby łączyć się po kolei z każdym zamkiem w zasięgu, bo protokół nie ma wiadomości „kim jesteś”.
+- Service Data, a nie lista UUID usług z danymi producenta: lista z jednym 128-bitowym UUID (18 B) i dane producenta z `lock_id` (12 B) razem z Flags nie mieszczą się w 31 B, a Service Data niesie UUID i `lock_id` w 26 B. Dane producenta wymagałyby też numeru firmy nadanego przez Bluetooth SIG.
+- `lock_id` nie jest tajny (tajny jest `code`). Stały identyfikator zdradza zresztą już stały adres BLE zamka, a zamek wisi na drzwiach, więc śledzenie go nic nie daje.
+- Reklama nie zawiera stanu zamka ani informacji o oknie parowania. Stan zamka zamek zdradza tylko w RESULT po poprawnym podpisie (sekcja Zasady bezpieczeństwa).
+- Nazwa jest dla ludzi (np. nRF Connect w testach); aplikacja z niej nie korzysta.
 
 ## Tożsamość zamka
 Przy pierwszym uruchomieniu zamek generuje:
@@ -79,6 +122,7 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 - `sig_P` zajmuje resztę payloadu za `args`. Dzięki `args_len` zamek znajduje podpis także przy nieznanej komendzie, a podpis sprawdza przed BAD_REQUEST (patrz kolejność kodów). Największy COMMAND (ADD_USER): 1 + 1 + 109 + 72 = 183 B.
 - `sig_L = Sign(sk_L, "JANUS-RES" ‖ n_P ‖ n_L ‖ cmd ‖ result ‖ status ‖ data_len ‖ data)`
 - `n_L` pochodzi ze sprzętowego RNG, obsługuje jedną komendę i wygasa po 5 s (liczone do odebrania COMMAND).
+- W jednym połączeniu telefon może wykonać kilka komend, każdą od nowego HELLO. Nowy HELLO unieważnia poprzednie `n_L`.
 
 ### RESULT
 - Zamek podpisuje każdy RESULT, także odmowę. Telefon odrzuca każdą odpowiedź bez poprawnego `sig_L`, więc nie potrzebuje osobnych reguł dla kodów błędu.
@@ -151,8 +195,6 @@ REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_US
 - Reset (oba przyciski naraz przez 10 s): czyści listę użytkowników; klucz zamka i kod zostają.
 
 ## Do ustalenia
-- UUID usługi i charakterystyk
-- wartości pola `type` ramki (PAIR_REQ … RESULT)
-- reklamy BLE: co zamek rozgłasza (nazwa, `lock_id`?)
+- skąd telefon nowego użytkownika (ADD_USER) bierze `lock_id` i `pk_L`, a telefon OWNER-a lub ADMIN-a klucz `pk` nowego użytkownika: protokół BLE tego nie przenosi, więc to wymiana między telefonami poza zamkiem (np. kody QR w aplikacji)
 - pole `door` w statusie, dopóki kontaktron nie jest obsługiwany (np. nowa wartość UNKNOWN albo usunięcie pola)
 - później: SET_NET_CONFIG (Wi-Fi/MQTT, zaszyfrowane do `pk_L`)

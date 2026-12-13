@@ -8,7 +8,8 @@
  * i len obsługuje ble_link. auth rozstrzyga, czy komendę wolno wykonać;
  * czy da się ją wykonać teraz (BUSY, LOW_BATTERY) i jak, ustala core.
  *
- * Wszystkie funkcje poza auth_init woła wyłącznie zadanie core, więc stan
+ * Wszystkie funkcje poza auth_init i auth_lock_id (main, przed startem
+ * zadań) woła wyłącznie zadanie core, więc stan
  * auth (lista, nonce, licznik błędów) ma jednego właściciela i nie potrzebuje
  * mutexa. Sesja jest jedna, bo ble_link przyjmuje jedno połączenie naraz.
  *
@@ -51,6 +52,11 @@ typedef struct {
  * Wołać w main po nvs_flash_init i przed adc_shared_init: przy pierwszym
  * starcie źródłem entropii jest SAR ADC, które adc_shared potem konfiguruje. */
 esp_err_t auth_init(void);
+
+/* lock_id do reklam BLE. Nie zmienia się od auth_init, więc main odczytuje
+ * go przed startem zadań i podaje do ble_link_init: ble_link nie zależy
+ * wtedy od auth. */
+void auth_lock_id(uint8_t lock_id[PROTO_LOCK_ID_LEN]);
 
 /* Parowanie wolno tylko bez właściciela, a pusta lista to brak właściciela. */
 bool auth_users_empty(void);

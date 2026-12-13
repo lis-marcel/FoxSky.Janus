@@ -51,4 +51,27 @@ typedef enum {
     PROTO_RES_INTERNAL_ERROR = 0xFF,
 } proto_result_t;
 
-/* Wartości pola type ramki dojdą razem z ble_link. */
+/* Ramka (protocol.md, Transport): ver u8, type u8, len u16, payload[len]. */
+#define PROTO_VERSION       1
+#define PROTO_HEADER_LEN    4
+/* Przy mniejszym MTU największa ramka nie mieści się w jednym powiadomieniu. */
+#define PROTO_MTU_MIN       247
+/* Największe payloady w obu kierunkach: COMMAND z ADD_USER (cmd, args_len,
+ * pk, role, name_len, name, sig_P) = 183 B i RESULT z LIST_USERS = 230 B. */
+#define PROTO_REQ_PAYLOAD_MAX_LEN  (2 + PROTO_PK_LEN + 2 + PROTO_NAME_MAX_LEN + PROTO_SIG_MAX_LEN)
+#define PROTO_RSP_PAYLOAD_MAX_LEN  (1 + PROTO_STATUS_LEN + 1 + PROTO_USERS_DATA_MAX_LEN + \
+                                    PROTO_SIG_MAX_LEN)
+
+/* Starsza cyfra to zakres (0x0_ parowanie, 0x1_ sesja), młodsza to numer
+ * kroku, więc nieparzyste wysyła telefon, a parzyste zamek. 0 nie jest
+ * typem: wyzerowany bufor nie może udawać ramki. */
+typedef enum {
+    PROTO_FRAME_PAIR_REQ     = 0x01,
+    PROTO_FRAME_PAIR_RESP    = 0x02,
+    PROTO_FRAME_PAIR_CONFIRM = 0x03,
+    PROTO_FRAME_PAIR_RESULT  = 0x04,
+    PROTO_FRAME_HELLO        = 0x11,
+    PROTO_FRAME_CHALLENGE    = 0x12,
+    PROTO_FRAME_COMMAND      = 0x13,
+    PROTO_FRAME_RESULT       = 0x14,
+} proto_frame_type_t;

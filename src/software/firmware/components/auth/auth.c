@@ -346,6 +346,11 @@ esp_err_t auth_init(void)
     return ESP_OK;
 }
 
+void auth_lock_id(uint8_t lock_id[PROTO_LOCK_ID_LEN])
+{
+    memcpy(lock_id, s_lock_id, PROTO_LOCK_ID_LEN);
+}
+
 bool auth_users_empty(void)
 {
     return users_count() == 0;
