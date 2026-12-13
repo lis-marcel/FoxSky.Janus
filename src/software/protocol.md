@@ -91,6 +91,21 @@ Zamek ma 8 miejsc na użytkowników. `user_id` to numer miejsca, 1–8; 0 znaczy
 - Nazwa: UTF-8, do 16 B. OWNER ma pustą nazwę (`name_len = 0`), bo PAIR_REQ nie przenosi nazwy.
 - Roli istniejącego użytkownika nie da się zmienić: trzeba go usunąć i dodać ponownie.
 
+### Kody QR między telefonami
+Protokół BLE nie przenosi klucza nowego telefonu do administratora ani `lock_id` i `pk_L` do nowego telefonu. Oba telefony wymieniają je twarzą w twarz, kodami QR na ekranach. Formaty, tak jak naklejka, mają tylko wielkie litery, cyfry i `:` (tryb alfanumeryczny QR), więc dane binarne i nazwy są zapisane szesnastkowo. Cyfra w prefiksie to wersja formatu.
+
+| Kod | Treść | Kto pokazuje |
+|---|---|---|
+| klucz | `JANUSKEY1:<pk>:<name>` | nowy telefon („Mój klucz”) |
+| zaproszenie | `JANUSINV1:<lock_id>:<user_id>:<pk_L>:<lock_name>` | administrator, po udanym ADD_USER |
+
+- `pk`, `pk_L`: 91 B, 182 znaki. `lock_id`: 16 znaków. `user_id`: 2 znaki, nadany w `data` odpowiedzi na ADD_USER; nowy telefon potrzebuje go do HELLO.
+- `name`: nazwa proponowana dla nowego użytkownika, UTF-8 do 16 B, może być pusta. Administrator może ją zmienić przed ADD_USER.
+- `lock_name`: nazwa zamka z telefonu administratora, UTF-8 do 32 B, może być pusta. Zamek jej nie zna; to tylko podpowiedź dla nowego telefonu.
+- Przebieg: nowy telefon pokazuje klucz → administrator skanuje go i wysyła ADD_USER → administrator pokazuje zaproszenie → nowy telefon skanuje je i zapisuje zamek.
+- Żaden z kodów nie zawiera sekretu. Komendę podpisze tylko telefon, którego klucz dopisało ADD_USER, a `pk_L` służy wyłącznie do sprawdzania `sig_L`.
+- Kodu QR nie da się podrobić zdalnie, ale można podsunąć fałszywy na ekranie. Dlatego administrator dodaje tylko telefon, który ma przed sobą, i zaproszenie skanuje się z jego ekranu.
+
 ## Parowanie właściciela
 Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymaniu przycisku X2 przez 3 s. Okno musi być otwarte w chwili PAIR_REQ; parowanie rozpoczęte w oknie można dokończyć (połączenie i tak trwa najwyżej 30 s).
 
@@ -195,6 +210,5 @@ REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_US
 - Reset (oba przyciski naraz przez 10 s): czyści listę użytkowników; klucz zamka i kod zostają.
 
 ## Do ustalenia
-- skąd telefon nowego użytkownika (ADD_USER) bierze `lock_id` i `pk_L`, a telefon OWNER-a lub ADMIN-a klucz `pk` nowego użytkownika: protokół BLE tego nie przenosi, więc to wymiana między telefonami poza zamkiem (np. kody QR w aplikacji)
 - pole `door` w statusie, dopóki kontaktron nie jest obsługiwany (np. nowa wartość UNKNOWN albo usunięcie pola)
 - później: SET_NET_CONFIG (Wi-Fi/MQTT, zaszyfrowane do `pk_L`)

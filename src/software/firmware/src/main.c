@@ -19,13 +19,35 @@ static const char *TAG = "janus";
 /* TYMCZASOWE: test auth bez telefonu (auth_selftest.c), do usunięcia z ble_link. */
 void auth_selftest_run(void);
 
-/* TYMCZASOWE: zdarzenia ble_link tylko w logu, dopóki nie obsłuży ich core
- * (kawałek 3 ble_link). Wołane z zadania NimBLE. */
-static void ble_event_log(const ble_link_event_t *ev, void *ctx)
+/* TYMCZASOWE, do integracji z core (kawałek 3 ble_link): odpowiedzi na niby,
+ * żeby sprawdzić ramki z nRF Connect bez podpisów. Wołane z zadania NimBLE. */
+static void ble_event_test(const ble_link_event_t *ev, void *ctx)
 {
     (void)ctx;
-    ESP_LOGI(TAG, "ble_link: zdarzenie %d, połączenie %lu", ev->type,
-             (unsigned long)ev->conn_id);
+    static const uint8_t payload[PROTO_RSP_PAYLOAD_MAX_LEN] = { 0xAA, 0xBB, 0xCC };
+    const unsigned long id = (unsigned long)ev->conn_id;
+    if (ev->type != BLE_LINK_EV_FRAME) {
+        ESP_LOGI(TAG, "ble_link: zdarzenie %d, połączenie %lu", ev->type, id);
+        return;
+    }
+    ESP_LOGI(TAG, "ble_link: ramka 0x%02X, %u B, połączenie %lu", ev->frame.type,
+             ev->frame.len, id);
+    switch (ev->frame.type) {
+    case PROTO_FRAME_HELLO:
+        ble_link_send(ev->conn_id, PROTO_FRAME_CHALLENGE, payload, PROTO_NONCE_LEN);
+        /* Nikt już nie czeka, więc druga odpowiedź ma dać ESP_ERR_INVALID_STATE. */
+        ESP_LOGI(TAG, "druga odpowiedź: %s", esp_err_to_name(
+                 ble_link_send(ev->conn_id, PROTO_FRAME_CHALLENGE, payload, PROTO_NONCE_LEN)));
+        break;
+    case PROTO_FRAME_COMMAND:       /* największa możliwa ramka: 234 B */
+        ble_link_send(ev->conn_id, PROTO_FRAME_RESULT, payload, sizeof(payload));
+        break;
+    case PROTO_FRAME_PAIR_REQ:      /* bez odpowiedzi: następna ramka ma zerwać połączenie */
+        break;
+    default:                        /* PAIR_CONFIRM: zerwanie na polecenie core */
+        ble_link_disconnect(ev->conn_id);
+        break;
+    }
 }
 
 /*
@@ -86,7 +108,7 @@ void app_main(void)
     /* lock_id do reklam bierze main z auth, więc ble_link nie zależy od auth. */
     uint8_t lock_id[PROTO_LOCK_ID_LEN];
     auth_lock_id(lock_id);
-    ESP_ERROR_CHECK(ble_link_init(lock_id, ble_event_log, NULL));
+    ESP_ERROR_CHECK(ble_link_init(lock_id, ble_event_test, NULL));
     ESP_ERROR_CHECK(core_start());
 
     ESP_LOGI(TAG, "Janus firmware, etap 1: X1 zamyka, X2 otwiera (po puszczeniu), "

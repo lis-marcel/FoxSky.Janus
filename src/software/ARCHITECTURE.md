@@ -76,7 +76,15 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontakt
 - Szczegóły formatów i wiadomości: `protocol.md`.
 
 ## Aplikacja (warstwy)
-`ble/` (skan, połączenie, GATT), `crypto/` (Keystore, podpisy, HMAC), `protocol/` (ramki wg `protocol.md`), `ui/` (lista zamków, zamek, parowanie, użytkownicy).
+Kotlin, Jetpack Compose, minSdk 31. Pakiety w `mobile/app/src/main/java/com/foxsky/janus/`:
+- `protocol/`: ramki, wiadomości, bajty pod podpisem, kody QR wg `protocol.md`,
+- `crypto/`: weryfikacja podpisu, HMAC, nonce, `PhoneKey` (klucz w Android Keystore),
+- `session/`: parowanie i sesja z podpisami oraz symulowany zamek (FakeLock) do rozwoju i testów bez sprzętu,
+- `transport/`: `LockTransport`, implementacje BLE (Kable) i symulowana,
+- `data/`: zapamiętane zamki (DataStore),
+- `ui/`: ekrany Compose (lista zamków, zamek, parowanie, użytkownicy, mój klucz).
+
+`protocol/`, `crypto/` i `session/` nie zależą od Androida i są testowane na PC. Szczegóły: `mobile/README.md`.
 
 ## Testy
 - Kryptografia testowana na PC po obu stronach (`pio test -e native`, testy JVM) na wspólnych wektorach: co podpisze Kotlin, musi zweryfikować C.
