@@ -144,6 +144,7 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 - `status` jest wypełniony tylko po poprawnym podpisie komendy. Przy AUTH_FAILED, EXPIRED i LOCKED_OUT to 4 bajty zer.
 - `data` jest niepusta tylko przy OK, i to tylko dla ADD_USER i LIST_USERS (patrz tabela komend). W pozostałych przypadkach `data_len = 0`.
 - Na LOCK i UNLOCK zamek odpowiada dopiero po zakończeniu ruchu, ze statusem odczytanym po ruchu. Telefon czeka na RESULT do ok. 3,5 s.
+- Rozłączenie w trakcie ruchu nie przerywa ruchu, a RESULT przepada. Telefon sprawdza wynik przez GET_STATUS w następnym połączeniu.
 - Największy RESULT (LIST_USERS z 8 użytkownikami): 1 + 4 + 1 + 152 + 72 = 230 B payloadu, mieści się w MTU 247.
 
 ### Komendy
@@ -185,15 +186,16 @@ Kolejność sprawdzania w zamku, gdy pasuje kilka kodów: LOCKED_OUT → EXPIRED
 REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_USER przy wykonaniu. Nic to nie zdradza, bo OWNER i ADMIN i tak widzą listę.
 
 ### Status (4 B)
-`lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED, 4 FAULT), `door u8` (0 CLOSED, 1 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
+`lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED, 4 FAULT), `door u8` (0 UNKNOWN, 1 CLOSED, 2 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
 
+- `door`: 0 znaczy „nie wiadomo”, tak jak w `lock`. Dopóki zamek nie obsługuje kontaktronu, zawsze wysyła 0, a aplikacja nie pokazuje stanu drzwi.
 - `battery`: przybliżenie z napięcia ogniwa (3,0 V = 0 %, 4,2 V = 100 %), z ostatniego pomiaru poza ruchem silnika. W trakcie ładowania zawyżone.
 - bit 0 `flags`: trwa cykl ładowania (wyjście CHG ładowarki). Po naładowaniu bit gaśnie, mimo że USB jest dalej podłączone.
 
 `lock` jest zawsze liczony z bieżącego odczytu potencjometru:
 - LOCKED / UNLOCKED: gałka stoi na krańcu (także po ręcznym przekręceniu);
 - JAMMED: gałka stoi między krańcami, ostatni ruch nie dojechał do celu (zablokowanie, nadmierny prąd albo limit czasu), a od tamtej pory zamek nie odczytał gałki na krańcu;
-- UNKNOWN: gałka stoi między krańcami bez nieudanego ruchu (np. przekręcona ręcznie albo ruch przerwany);
+- UNKNOWN: gałka stoi między krańcami bez nieudanego ruchu (np. przekręcona ręcznie albo ruch przerwany) albo trwa ruch;
 - FAULT: odczyt potencjometru poza zakresem montażu, np. urwany przewód. Pozycji nie da się zmierzyć, więc zamek odmawia ruchu.
 
 ## Zasady bezpieczeństwa
@@ -210,5 +212,4 @@ REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_US
 - Reset (oba przyciski naraz przez 10 s): czyści listę użytkowników; klucz zamka i kod zostają.
 
 ## Do ustalenia
-- pole `door` w statusie, dopóki kontaktron nie jest obsługiwany (np. nowa wartość UNKNOWN albo usunięcie pola)
 - później: SET_NET_CONFIG (Wi-Fi/MQTT, zaszyfrowane do `pk_L`)

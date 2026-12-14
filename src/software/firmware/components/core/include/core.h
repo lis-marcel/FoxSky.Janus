@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include "ble_link.h"
 #include "esp_err.h"
 #include "io.h"
 #include "lock_ctrl.h"
@@ -25,3 +26,6 @@ void core_on_motion_done(const lock_motion_report_t *report, void *ctx);
 
 /* Ma typ io_event_cb_t: main podaje ją do io_init. */
 void core_on_io_event(const io_event_t *ev, void *ctx);
+
+/* Ma typ ble_link_event_cb_t: main podaje ją do ble_link_init. */
+void core_on_ble_event(const ble_link_event_t *ev, void *ctx);

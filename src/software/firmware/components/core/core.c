@@ -13,6 +13,8 @@
  *            odmowa ruchu przy niskiej baterii.
  * Kawałek 5 (razem z auth): okno parowania tylko przy pustej liście
  *            użytkowników, reset z przycisków czyści listę w auth.
+ * Kawałek 6 (razem z ble_link): ramki z BLE do auth, parowanie w oknie,
+ *            wykonanie komend, RESULT na LOCK i UNLOCK po zakończeniu ruchu.
  */
 #include "core.h"
 
@@ -27,11 +29,12 @@
 
 static const char *TAG = "core";
 
-/* Zdarzenia przychodzą rzadko (przyciski, koniec ruchu); 8 to zapas na serię
- * naciśnięć, zanim core zdąży je obsłużyć. */
+/* Zdarzenia przychodzą rzadko (przyciski, koniec ruchu, ramki po jednej naraz);
+ * 8 to zapas na serię naciśnięć, zanim core zdąży je obsłużyć. */
 #define QUEUE_LEN       8
-/* ESP_LOGI z formatowaniem potrzebuje ok. 2 kB stosu; reszta to zapas. */
-#define TASK_STACK      3072
+/* Najwięcej bierze weryfikacja i składanie podpisów ECDSA w auth: test bez
+ * telefonu zużył do 3700 B. Reszta to zapas na ramki i logi. */
+#define TASK_STACK      6144
 /* Niżej niż lock_ctrl (5), bo pętla ruchu jest pilniejsza niż decyzje;
  * wyżej niż io (3), żeby zdarzenie z io było obsłużone od razu po wysłaniu. */
 #define TASK_PRIO       4
@@ -62,15 +65,17 @@ typedef enum {
 typedef enum {
     EV_MOTION_DONE,
     EV_IO,
+    EV_BLE,
 } event_type_t;
 
-/* Kolejka kopiuje zdarzenie w całości, dlatego raport ruchu i zdarzenie io
- * są tu kopiami: wskaźniki z callbacków są ważne tylko w trakcie callbacku. */
+/* Kolejka kopiuje zdarzenie w całości, dlatego raport ruchu, zdarzenie io
+ * i ramka są tu kopiami: wskaźniki z callbacków są ważne tylko w trakcie callbacku. */
 typedef struct {
     event_type_t type;
     union {
         lock_motion_report_t motion;
         io_event_t io;
+        ble_link_event_t ble;
     };
 } event_t;
 
@@ -92,6 +97,11 @@ static uint16_t s_battery_mv;
 static uint8_t s_battery_percent;
 static bool s_usb;
 static bool s_charging;
+/* conn_id połączenia, które czeka na RESULT z trwającego ruchu; 0 = nikt nie
+ * czeka (ruch z przycisku albo telefon się rozłączył). */
+static uint32_t s_motion_conn_id;
+/* Odpowiedź do telefonu. Poza stosem, bo ma 230 B, a używa jej tylko core. */
+static uint8_t s_resp[PROTO_RSP_PAYLOAD_MAX_LEN];
 
 /* Chwilowy sygnał LED po zdarzeniu; po s_signal_until_ms LED-y wracają
  * do stanu bazowego. Nowy sygnał zastępuje poprzedni. */
@@ -104,7 +114,7 @@ typedef enum {
 static signal_t s_signal;
 static int64_t s_signal_until_ms;
 /* Koniec okna parowania; 0 = okno zamknięte. Otwiera się tylko przy pustej
- * liście użytkowników; samo parowanie przez BLE dojdzie z ble_link. */
+ * liście użytkowników; zamyka je czas albo udane parowanie. */
 static int64_t s_pairing_until_ms;
 /* Wzorce ostatnio wysłane do io. io_led_set wołamy tylko przy zmianie,
  * żeby nie budzić zadania io bez potrzeby. Zera to IO_LED_OFF, jak w io po starcie. */
@@ -233,7 +243,32 @@ static TickType_t wait_ticks(int64_t now)
     return wait_ms <= 0 ? 0 : (TickType_t)((wait_ms + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS);
 }
 
-static void start_motion(lock_target_t target)
+/* Odpowiedź albo zerwanie (protocol.md). Wyniku ble_link_send nie sprawdzamy:
+ * po nieudanym wysłaniu zrywa sam ble_link, a rozłączony telefon nie czeka. */
+static void result_send(uint32_t conn_id, proto_result_t result, const uint8_t *data,
+                        uint8_t data_len)
+{
+    uint16_t pot_mv;
+    /* W trakcie ruchu (np. BUSY) POT czyta lock_ctrl, więc pozycji nie znamy. */
+    const core_lock_t lock = s_moving ? CORE_LOCK_UNKNOWN : lock_state_read(&pot_mv);
+    const uint8_t status[PROTO_STATUS_LEN] = {
+        (uint8_t)lock,
+        PROTO_DOOR_UNKNOWN,             /* kontaktron nieobsługiwany */
+        s_battery_percent,
+        s_charging ? PROTO_STATUS_FLAG_CHARGING : 0,
+    };
+    size_t len = 0;
+    if (auth_result_build(result, status, data, data_len, s_resp, sizeof(s_resp), &len) != ESP_OK) {
+        ble_link_disconnect(conn_id);   /* przyczynę loguje auth */
+        return;
+    }
+    ESP_LOGI(TAG, "RESULT 0x%02X, lock %s", result, lock_name(lock));
+    ble_link_send(conn_id, PROTO_FRAME_RESULT, s_resp, len);
+}
+
+/* OK znaczy tu, że ruch się zaczął; jak się skończył, powie EV_MOTION_DONE.
+ * Kody z protocol.md, bo powód odmowy idzie też do telefonu. */
+static proto_result_t start_motion(lock_target_t target)
 {
     /* Nieznane napięcie (nie było jeszcze udanego pomiaru, s_battery_mv = 0)
      * traktujemy jak za niskie, tak jak lock_ctrl nieznaną pozycję jak awarię. */
@@ -241,16 +276,17 @@ static void start_motion(lock_target_t target)
         ESP_LOGW(TAG, "bateria %u mV, poniżej %u mV: odmawiam ruchu", s_battery_mv,
                  BATTERY_MIN_MV);
         signal_start(SIGNAL_FAIL, SIGNAL_FAIL_MS);
-        return;
+        return PROTO_RES_LOW_BATTERY;
     }
     /* Awarii POT nie sprawdzamy tutaj: lock_ctrl sam odmawia ruchu bez
      * wiarygodnej pozycji i zgłasza POT_FAULT, więc ta reguła jest w jednym miejscu. */
     const esp_err_t err = lock_ctrl_move(target);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "lock_ctrl_move: %s", esp_err_to_name(err));
-        return;
+        return PROTO_RES_INTERNAL_ERROR;
     }
     s_moving = true;
+    return PROTO_RES_OK;
 }
 
 static void handle_button(io_button_event_t button)
@@ -330,6 +366,127 @@ static void handle_io(const io_event_t *ev)
     }
 }
 
+static void handle_command(const ble_link_event_t *ev)
+{
+    auth_cmd_t cmd;
+    proto_result_t result;
+    if (auth_command_check(ev->frame.payload, ev->frame.len, &cmd, &result) != ESP_OK) {
+        ble_link_disconnect(ev->conn_id);
+        return;
+    }
+    /* Bez poprawnego podpisu nie wiadomo, kto pisze: auth zostawia wtedy
+     * user_id = 0, nawet jeśli ramka podała inny. */
+    ESP_LOGI(TAG, "komenda 0x%02X, użytkownik %u: 0x%02X", ev->frame.payload[0], cmd.user_id,
+             result);
+    uint8_t data[PROTO_USERS_DATA_MAX_LEN];
+    uint8_t data_len = 0;
+    if (result == PROTO_RES_OK && s_moving) {
+        result = PROTO_RES_BUSY;        /* protocol.md: w ruchu dotyczy każdej komendy */
+    }
+    if (result == PROTO_RES_OK) {
+        switch (cmd.cmd) {
+        case PROTO_CMD_GET_STATUS:
+            break;                      /* status idzie w każdym RESULT */
+        case PROTO_CMD_LOCK:
+        case PROTO_CMD_UNLOCK:
+            result = start_motion(cmd.cmd == PROTO_CMD_LOCK ? LOCK_TARGET_LOCKED
+                                                            : LOCK_TARGET_UNLOCKED);
+            if (result == PROTO_RES_OK) {
+                /* Telefon czeka na wynik ruchu: RESULT wyśle handle_motion_done. */
+                s_motion_conn_id = ev->conn_id;
+                return;
+            }
+            break;
+        case PROTO_CMD_ADD_USER:
+            result = auth_user_add(&cmd.add_user, &data[0]);
+            data_len = 1;               /* user_id; przy innym wyniku niż OK auth pominie data */
+            break;
+        case PROTO_CMD_REMOVE_USER:
+            result = auth_user_remove(cmd.remove_user_id);
+            break;
+        case PROTO_CMD_LIST_USERS:
+            auth_user_list(data, &data_len);
+            break;
+        }
+    }
+    result_send(ev->conn_id, result, data, data_len);
+}
+
+static void handle_frame(const ble_link_event_t *ev)
+{
+    const uint8_t *payload = ev->frame.payload;
+    const size_t payload_len = ev->frame.len;
+    proto_frame_type_t resp_type = PROTO_FRAME_CHALLENGE;
+    proto_result_t result = PROTO_RES_OK;
+    size_t len = 0;
+    esp_err_t err = ESP_FAIL;
+    switch (ev->frame.type) {
+    case PROTO_FRAME_HELLO:
+        err = auth_hello(payload, payload_len, s_resp, sizeof(s_resp), &len);
+        break;
+    case PROTO_FRAME_COMMAND:
+        handle_command(ev);             /* odpowiedź może wyjść dopiero po ruchu */
+        return;
+    case PROTO_FRAME_PAIR_REQ:
+        /* Porównanie z zegarem, a nie samo „!= 0”: okno zamyka leds_update,
+         * czyli dopiero po obsłużeniu tego zdarzenia. */
+        err = auth_pair_begin(payload, payload_len, now_ms() < s_pairing_until_ms, s_resp,
+                              sizeof(s_resp), &len, &result);
+        resp_type = result == PROTO_RES_OK ? PROTO_FRAME_PAIR_RESP : PROTO_FRAME_PAIR_RESULT;
+        break;
+    case PROTO_FRAME_PAIR_CONFIRM:
+        /* Okna nie sprawdzamy: parowanie zaczęte w oknie można dokończyć. */
+        err = auth_pair_finish(payload, payload_len, s_resp, sizeof(s_resp), &len, &result);
+        resp_type = PROTO_FRAME_PAIR_RESULT;
+        if (err == ESP_OK && result == PROTO_RES_OK) {
+            s_pairing_until_ms = 0;
+            signal_start(SIGNAL_OK, SIGNAL_OK_MS);
+        } else if (err == ESP_OK) {
+            signal_start(SIGNAL_FAIL, SIGNAL_FAIL_MS);      /* okno zostaje: można powtórzyć */
+        }
+        break;
+    default:
+        break;                          /* typów zamka ble_link nie przepuszcza */
+    }
+    if (err != ESP_OK) {
+        ble_link_disconnect(ev->conn_id);   /* naruszenie protokołu; opis loguje auth */
+        return;
+    }
+    ble_link_send(ev->conn_id, resp_type, s_resp, len);
+}
+
+static void handle_ble(const ble_link_event_t *ev)
+{
+    if (ev->type == BLE_LINK_EV_FRAME) {
+        handle_frame(ev);
+        /* TYMCZASOWE: kontrola TASK_STACK z prawdziwymi ramkami. */
+        ESP_LOGI(TAG, "stos core: najmniej wolnego %u B",
+                 (unsigned)uxTaskGetStackHighWaterMark(NULL));
+        return;
+    }
+    /* Połączenie albo rozłączenie. Nonce i rozpoczęte parowanie nie mogą
+     * przejść do następnego telefonu. Trwającego ruchu nie przerywamy: zamek
+     * w pół drogi to gorszy stan niż brak odpowiedzi. */
+    auth_session_reset();
+    s_motion_conn_id = 0;
+}
+
+static proto_result_t motion_result(lock_motion_result_t result)
+{
+    switch (result) {
+    case LOCK_MOTION_OK:
+        return PROTO_RES_OK;
+    case LOCK_MOTION_ABORTED:
+        return PROTO_RES_ABORTED;
+    case LOCK_MOTION_STALLED:
+    case LOCK_MOTION_OVERCURRENT:
+    case LOCK_MOTION_TIMEOUT:
+    case LOCK_MOTION_POT_FAULT:
+        break;                          /* powód widać w polu lock: JAMMED albo FAULT */
+    }
+    return PROTO_RES_MOTION_FAILED;
+}
+
 static void handle_motion_done(const lock_motion_report_t *report)
 {
     s_moving = false;
@@ -348,6 +505,10 @@ static void handle_motion_done(const lock_motion_report_t *report)
     /* Świeży odczyt zamiast final_pos z raportu: status liczy jedna funkcja,
      * a 2 ms na pomiar nie ma tu znaczenia. */
     log_status("po ruchu");
+    if (s_motion_conn_id != 0) {
+        result_send(s_motion_conn_id, motion_result(report->result), NULL, 0);
+        s_motion_conn_id = 0;
+    }
 }
 
 static void core_task(void *arg)
@@ -363,6 +524,9 @@ static void core_task(void *arg)
                 break;
             case EV_IO:
                 handle_io(&ev.io);
+                break;
+            case EV_BLE:
+                handle_ble(&ev.ble);
                 break;
             }
         } else if (!s_moving) {
@@ -412,4 +576,14 @@ void core_on_io_event(const io_event_t *ev, void *ctx)
     if (xQueueSend(s_queue, &e, 0) != pdTRUE) {
         ESP_LOGW(TAG, "kolejka pełna, zdarzenie io pominięte");
     }
+}
+
+void core_on_ble_event(const ble_link_event_t *ev, void *ctx)
+{
+    (void)ctx;
+    const event_t e = { .type = EV_BLE, .ble = *ev };
+    /* Bez limitu: po zgubionej ramce telefon nie dostałby odpowiedzi ani
+     * zerwania, a zgubione rozłączenie zostawiłoby starą sesję. Czeka zadanie
+     * NimBLE, ale core na nie nigdy nie czeka, więc się nie zakleszczą. */
+    xQueueSend(s_queue, &e, portMAX_DELAY);
 }

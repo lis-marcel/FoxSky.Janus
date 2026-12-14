@@ -51,6 +51,16 @@ typedef enum {
     PROTO_RES_INTERNAL_ERROR = 0xFF,
 } proto_result_t;
 
+/* Status, pole door. 0 znaczy „nie wiadomo”, jak w lock: wyzerowany bufor
+ * nie może twierdzić, że drzwi są zamknięte. */
+typedef enum {
+    PROTO_DOOR_UNKNOWN = 0,
+    PROTO_DOOR_CLOSED  = 1,
+    PROTO_DOOR_OPEN    = 2,
+} proto_door_t;
+
+#define PROTO_STATUS_FLAG_CHARGING  0x01    /* bit 0 pola flags */
+
 /* Ramka (protocol.md, Transport): ver u8, type u8, len u16, payload[len]. */
 #define PROTO_VERSION       1
 #define PROTO_HEADER_LEN    4

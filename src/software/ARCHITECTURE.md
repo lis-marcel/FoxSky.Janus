@@ -25,7 +25,7 @@ Każdy moduł to osobny komponent ESP-IDF w `firmware/components/<nazwa>/` z wł
 | net (etap 2) | Wi-Fi + MQTT: połącz, wyślij, rozłącz |
 
 Moduły komunikują się wyłącznie zdarzeniami wysyłanymi do `core` (np. gesty przycisków, ramka z BLE, MOTION_DONE, pomiar baterii). Nie ma stanu współdzielonego między zadaniami.
-auth jest biblioteką bez zadania. Jego funkcje woła wyłącznie zadanie core (poza `auth_init` w main): ble_link wrzuca odebraną ramkę do kolejki core, a core pyta auth, czy komendę wolno wykonać. Lista użytkowników, nonce i licznik błędów mają więc jednego właściciela, a auth nie potrzebuje mutexa. Podpis ECDSA wstrzymuje na swój czas core, ale nie ruch, bo pętlę ruchu prowadzi zadanie lock_ctrl.
+auth jest biblioteką bez zadania. Jego funkcje woła wyłącznie zadanie core (poza `auth_init` i `auth_lock_id` w main): ble_link wrzuca odebraną ramkę do kolejki core, a core pyta auth, czy komendę wolno wykonać. Lista użytkowników, nonce i licznik błędów mają więc jednego właściciela, a auth nie potrzebuje mutexa. Podpis ECDSA wstrzymuje na swój czas core, ale nie ruch, bo pętlę ruchu prowadzi zadanie lock_ctrl.
 Jedynym wspólnym zasobem jest przetwornik ADC1. Sterownik ESP-IDF nie czeka na zajęty przetwornik, tylko od razu zwraca błąd, więc odczyt VBAT mógłby zepsuć odczyt POT w trakcie ruchu. Dlatego wszystkie odczyty idą przez `adc_shared`, który szereguje je mutexem.
 
 ### Automat lock_ctrl
@@ -34,7 +34,7 @@ Status JAMMED nie jest wynikiem lock_ctrl: ustala go core na podstawie wyniku ru
 Gałkę można przekręcić ręcznie, więc pozycja jest zawsze odczytywana z potencjometru, nigdy pamiętana.
 
 ### Status zamka
-lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontaktron na razie nieobsługiwany, patrz `protocol.md`, Do ustalenia); battery: %; ładowanie: tak/nie. Znaczenie wartości `lock`: `protocol.md`, sekcja Status.
+lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: UNKNOWN / CLOSED / OPEN (na razie zawsze UNKNOWN, bo kontaktron jest nieobsługiwany); battery: %; ładowanie: tak/nie. Znaczenie wartości `lock`: `protocol.md`, sekcja Status.
 
 ### Przyciski (na zamku, od wewnątrz)
 - X1 krótko: zamknij. X2 krótko: otwórz.
@@ -53,8 +53,8 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: CLOSED / OPEN (kontakt
 |---|---|
 | spoczynek na baterii | wszystkie zgaszone (oszczędność energii) |
 | ruch trwa | zielona miga szybko |
-| ruch udany | zielona świeci 1 s |
-| ruch nieudany (zablokowanie, awaria POT), odmowa ruchu przy niskiej baterii, odmowa okna parowania (lista niepusta) albo nieudany reset listy | czerwona miga szybko 2 s |
+| ruch udany albo udane parowanie | zielona świeci 1 s |
+| ruch nieudany (zablokowanie, awaria POT), odmowa ruchu przy niskiej baterii, odmowa okna parowania (lista niepusta), nieudane parowanie albo nieudany reset listy | czerwona miga szybko 2 s |
 | okno parowania (60 s po przytrzymaniu X2) | niebieska miga wolno |
 | reset listy użytkowników (oba przyciski 10 s) | niebieska i czerwona świecą 2 s |
 | USB podłączone | zielona miga wolno w trakcie ładowania, świeci po naładowaniu |
@@ -81,7 +81,7 @@ Kotlin, Jetpack Compose, minSdk 31. Pakiety w `mobile/app/src/main/java/com/foxs
 - `crypto/`: weryfikacja podpisu, HMAC, nonce, `PhoneKey` (klucz w Android Keystore),
 - `session/`: parowanie i sesja z podpisami oraz symulowany zamek (FakeLock) do rozwoju i testów bez sprzętu,
 - `transport/`: `LockTransport`, implementacje BLE (Kable) i symulowana,
-- `data/`: zapamiętane zamki (DataStore),
+- `data/`: zapamiętane zamki (SharedPreferences; nic w nich nie jest tajne),
 - `ui/`: ekrany Compose (lista zamków, zamek, parowanie, użytkownicy, mój klucz).
 
 `protocol/`, `crypto/` i `session/` nie zależą od Androida i są testowane na PC. Szczegóły: `mobile/README.md`.
