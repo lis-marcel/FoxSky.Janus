@@ -26,10 +26,11 @@ Marcel pisze kod z pomocą AI, ale ma rozumieć każdą linię i obronić ją na
 - Na starcie wyjścia napędu (BOOST_EN, CLUTCH_EN, MOTOR_IN1/IN2) jawnie na 0.
 - Każdy ruch silnika ma limit czasu i kończy się wyłączeniem silnika, sprzęgła i przetwornicy.
 - Gałkę można przekręcić ręcznie w każdej chwili, więc pozycję zawsze czytamy z potencjometru, nigdy jej nie pamiętamy.
+- Zamek bazowy: pełna droga gałki to 2,75 obrotu, a przełożenie 1 : 3,64 zamienia ją na ok. 10 obrotów potencjometru (10 kΩ, 3600°). Liczby i progi: `protocol.md`, sekcja Pozycja gałki.
 - Płytka v1.1 nie ma kwarcu 32 kHz (wpływa na pobór prądu w uśpieniu z BLE).
 
 ## Bieżący etap
-Gotowe i przetestowane na płytce: etap 0 (toolchain, wgrywanie, logi), `lock_ctrl`, `adc_shared`, `io`, `core` (przyciski, LED-y, bateria, zasilanie, okno parowania) i `auth` (tożsamość, lista użytkowników, sesja, role, parowanie; test bez telefonu w tymczasowym `auth_selftest.c`). Następny: `ble_link` i podłączenie auth do core.
+Gotowe i przetestowane na płytce: etap 0 (toolchain, wgrywanie, logi), `lock_ctrl` (z wykrywaniem odłączonego potencjometru), `adc_shared`, `io`, `core` (przyciski, LED-y, bateria, zasilanie, okno parowania, komendy z BLE), `auth` (tożsamość, lista użytkowników, sesja, role, parowanie) i `ble_link`. Parowanie, otwieranie i zamykanie działają z aplikacji. Następne: pozostałe ekrany aplikacji (użytkownicy, mój klucz) oraz strojenie kierunku i czasów napędu z przekładnią.
 (Marcel aktualizuje tę linię po każdym zamkniętym etapie.)
 
 ## Architektura i protokół (ładowane na starcie)

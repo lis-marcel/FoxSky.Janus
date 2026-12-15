@@ -21,7 +21,7 @@ Kotlin, Jetpack Compose, minSdk 31 (Android 12), AGP 9.3 z wbudowanym Kotlinem 2
 Testy w `session/` sprawdzają zwykłą pracę, role i scenariusze ataku: podmieniony klucz zamka w parowaniu, podrobiony wynik parowania, powtórzenie nagranej komendy i odpowiedzi, odpowiedź innego zamka, blokadę po błędnych podpisach, wygasły nonce. Gdy zamek z płytki zachowa się inaczej niż `FakeLock`, któraś strona odbiega od `protocol.md`.
 
 ## Pierwsze uruchomienie z płytką
-1. Zamek z firmware'em, w którym `core` obsługuje ramki z `ble_link`. Treść kodu z naklejki (`JANUS1:…`) zamek wypisuje w logu przy tworzeniu tożsamości.
+1. Zamek z firmware'em, w którym `core` obsługuje ramki z `ble_link`. Treść kodu z naklejki (`JANUS1:…`) zamek wypisuje w logu przy starcie i po przytrzymaniu X2 (okno parowania).
 2. Aplikacja: „Dodaj zamek”, zeskanuj albo wklej kod, przytrzymaj X2 przez 3 s, „Paruj”.
 3. Ekran „Zamek”: Otwórz, Zamknij, Odśwież. Każda czynność to osobne połączenie (skan, połączenie, komenda, rozłączenie).
 

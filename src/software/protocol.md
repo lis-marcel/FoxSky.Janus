@@ -73,7 +73,7 @@ Przy pierwszym uruchomieniu zamek generuje:
 `lock_id` i `code` trafiają do kodu QR na naklejce wewnątrz obudowy. Treść QR: `JANUS1:<lock_id>:<code>`, oba pola szesnastkowo wielkimi literami (16 i 32 znaki), np. `JANUS1:0123456789ABCDEF:00112233445566778899AABBCCDDEEFF`.
 - `1` w prefiksie to wersja formatu QR, niezależna od `ver` ramki.
 - Same wielkie litery, cyfry i `:` mieszczą się w trybie alfanumerycznym QR, więc kod jest mniejszy niż w trybie bajtowym.
-- Zamek wypisuje tę treść w logu przez USB przy każdym starcie, więc zgubioną naklejkę da się odtworzyć. Kto ma dostęp do USB, jest już w środku i może też zrobić reset.
+- Zamek wypisuje tę treść w logu przez USB przy każdym starcie i przy otwarciu okna parowania, więc zgubioną naklejkę da się odtworzyć. Kto ma dostęp do USB, jest już w środku i może też zrobić reset.
 
 ## Użytkownicy i role
 Zamek ma 8 miejsc na użytkowników. `user_id` to numer miejsca, 1–8; 0 znaczy „brak użytkownika”. Nowy użytkownik dostaje najniższy wolny numer, więc właściciel (parowanie jest możliwe tylko przy pustej liście) ma zawsze 1.
@@ -143,7 +143,7 @@ Dozwolone tylko przy pustej liście użytkowników, w oknie 60 s po przytrzymani
 - Zamek podpisuje każdy RESULT, także odmowę. Telefon odrzuca każdą odpowiedź bez poprawnego `sig_L`, więc nie potrzebuje osobnych reguł dla kodów błędu.
 - `status` jest wypełniony tylko po poprawnym podpisie komendy. Przy AUTH_FAILED, EXPIRED i LOCKED_OUT to 4 bajty zer.
 - `data` jest niepusta tylko przy OK, i to tylko dla ADD_USER i LIST_USERS (patrz tabela komend). W pozostałych przypadkach `data_len = 0`.
-- Na LOCK i UNLOCK zamek odpowiada dopiero po zakończeniu ruchu, ze statusem odczytanym po ruchu. Telefon czeka na RESULT do ok. 3,5 s.
+- Na LOCK i UNLOCK zamek odpowiada dopiero po zakończeniu ruchu, ze statusem odczytanym po ruchu. Ruch silnika trwa najwyżej 13 s (zwykle ok. 9 s, patrz „Pozycja gałki”), a telefon czeka na RESULT do 14 s: zapas jest na sprzęgło, odczyt pozycji i podpisy.
 - Rozłączenie w trakcie ruchu nie przerywa ruchu, a RESULT przepada. Telefon sprawdza wynik przez GET_STATUS w następnym połączeniu.
 - Największy RESULT (LIST_USERS z 8 użytkownikami): 1 + 4 + 1 + 152 + 72 = 230 B payloadu, mieści się w MTU 247.
 
@@ -196,7 +196,20 @@ REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_US
 - LOCKED / UNLOCKED: gałka stoi na krańcu (także po ręcznym przekręceniu);
 - JAMMED: gałka stoi między krańcami, ostatni ruch nie dojechał do celu (zablokowanie, nadmierny prąd albo limit czasu), a od tamtej pory zamek nie odczytał gałki na krańcu;
 - UNKNOWN: gałka stoi między krańcami bez nieudanego ruchu (np. przekręcona ręcznie albo ruch przerwany) albo trwa ruch;
-- FAULT: odczyt potencjometru poza zakresem montażu, np. urwany przewód. Pozycji nie da się zmierzyć, więc zamek odmawia ruchu.
+- FAULT: potencjometr odłączony albo odczyt poza zakresem montażu. Pozycji nie da się zmierzyć, więc zamek odmawia ruchu.
+
+#### Pozycja gałki
+Wartości bazowe, dla zamków, na których testujemy Janusa. Telefon ich nie potrzebuje, ale wynika z nich znaczenie `lock` i czas oczekiwania na RESULT. Zamek o innej drodze gałki wymaga innego przełożenia albo innych progów.
+
+| Wielkość | Wartość |
+|---|---|
+| pełna droga gałki | 2,75 obrotu |
+| potencjometr | 10 obrotów (3600°), 10 kΩ |
+| przełożenie gałka → potencjometr | 1 : 3,64 (2,75 obrotu gałki = ok. 10 obrotów potencjometru) |
+| LOCKED | odczyt do 200 mV |
+| UNLOCKED | odczyt od 3100 mV (najwyższy możliwy to ok. 3210 mV) |
+| prędkość gałki | 2 obroty w ok. 7 s (pomiar na drzwiach) |
+| droga między progami | ok. 2,5 obrotu gałki, ok. 9 s |
 
 ## Zasady bezpieczeństwa
 - Nieznany `user_id` i błędny podpis dają tę samą odpowiedź (brak możliwości sprawdzenia, kto jest na liście). Przy nieznanym `user_id` zamek i tak weryfikuje podpis, na kluczu zastępczym, żeby po czasie odpowiedzi nie dało się poznać, czy `user_id` jest na liście. Oba przypadki liczą się do blokady.

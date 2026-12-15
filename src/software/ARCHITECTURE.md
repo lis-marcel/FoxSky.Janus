@@ -32,6 +32,8 @@ Jedynym wspólnym zasobem jest przetwornik ADC1. Sterownik ESP-IDF nie czeka na 
 IDLE → ENGAGE (BOOST_EN, sprzęgło) → MOVING (POT, ISEN, limit czasu) → RELEASE → wynik: OK / STALLED / OVERCURRENT / TIMEOUT / POT_FAULT / ABORTED.
 Status JAMMED nie jest wynikiem lock_ctrl: ustala go core na podstawie wyniku ruchu i bieżącej pozycji.
 Gałkę można przekręcić ręcznie, więc pozycja jest zawsze odczytywana z potencjometru, nigdy pamiętana.
+Pełna droga gałki (2,75 obrotu) to dzięki przełożeniu 1 : 3,64 prawie cały zakres potencjometru (10 obrotów). Daje to najlepszą rozdzielczość, ok. 1170 mV na obrót gałki, ale prawie bez zapasu na krańcach: potencjometr trzeba zamontować tak, żeby odczyt schodził poniżej 200 mV przy zamknięciu i przekraczał 3100 mV przy otwarciu. Wartości bazowe: `protocol.md`, sekcja Pozycja gałki.
+Krańce zajmują oba końce skali (zamknięty do 200 mV, otwarty od 3100 mV), więc odłączony potencjometr (ok. 8 mV) wyglądałby jak zamknięty zamek. Dlatego przed każdym pomiarem poza ruchem oraz przed ruchem i po nim lock_ctrl robi próbę: przy wyłączonym zasilaniu potencjometru włącza wewnętrzny pull-up na pinie suwaka. Podłączony potencjometr trzyma napięcie nisko (ok. 0,3–0,5 V), odłączony pozwala mu wzrosnąć do ok. 3,2 V i wtedy pozycja to FAULT. Próba nie wykrywa przerwy w samym przewodzie zasilania albo masy potencjometru.
 
 ### Status zamka
 lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: UNKNOWN / CLOSED / OPEN (na razie zawsze UNKNOWN, bo kontaktron jest nieobsługiwany); battery: %; ładowanie: tak/nie. Znaczenie wartości `lock`: `protocol.md`, sekcja Status.
@@ -69,7 +71,7 @@ lock: UNKNOWN / LOCKED / UNLOCKED / JAMMED / FAULT; door: UNKNOWN / CLOSED / OPE
 
 ## Klucze i sekrety
 - Telefon: para P-256 w Android Keystore (nieeksportowalna), opcjonalnie z wymogiem biometrii.
-- Zamek przy pierwszym uruchomieniu generuje parę P-256, `lock_id` (8 B) i kod konfiguracyjny (16 B). Przy każdym starcie wypisuje `lock_id` i kod przez USB jako treść QR na naklejkę wewnątrz obudowy (format: `protocol.md`).
+- Zamek przy pierwszym uruchomieniu generuje parę P-256, `lock_id` (8 B) i kod konfiguracyjny (16 B). Przy każdym starcie i przy otwarciu okna parowania wypisuje `lock_id` i kod przez USB jako treść QR na naklejkę wewnątrz obudowy (format: `protocol.md`).
 - Bez radia sprzętowy RNG w ESP32-C6 daje tylko liczby pseudolosowe. Tożsamość powstaje przed włączeniem BLE, więc auth włącza na ten czas wewnętrzne źródło entropii (`bootloader_random_enable`). To źródło korzysta z SAR ADC, dlatego `auth_init` działa przed `adc_shared_init`.
 - Zamek podpisuje deterministycznym ECDSA (RFC 6979): liczba losowa podpisu wynika z klucza i treści, a nie z RNG. Przy zwykłym ECDSA słaba albo powtórzona liczba losowa zdradza klucz prywatny. Telefon weryfikuje oba warianty tak samo.
 - NVS (namespace `janus`): klucz zamka, `lock_id`, kod, do 8 slotów użytkowników {klucz publiczny, rola OWNER/ADMIN/USER, nazwa}; numer slotu to `user_id`. Role i ich uprawnienia: `protocol.md`.
