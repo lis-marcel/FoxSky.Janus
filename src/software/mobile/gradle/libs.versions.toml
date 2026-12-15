@@ -7,6 +7,11 @@ coreKtx = "1.10.1"
 activityCompose = "1.13.0"
 compose = "1.12.1"
 material3 = "1.4.0"
+# Tę samą wersję wymaga Kable; Gradle i tak wziąłby wyższą z wymaganych.
+coroutines = "1.11.0"
+# 0.46.0, a nie nowsze 0.46.1: to ostatnie wydanie zbudowane Kotlinem 2.4, jak ten projekt.
+kable = "0.46.0"
+codeScanner = "16.1.0"
 junit = "4.13.2"
 junitVersion = "1.1.5"
 espressoCore = "3.5.1"
@@ -18,6 +23,9 @@ androidx-compose-ui = { group = "androidx.compose.ui", name = "ui", version.ref 
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling", version.ref = "compose" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview", version.ref = "compose" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+kable = { group = "com.juul.kable", name = "kable-core", version.ref = "kable" }
+play-services-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version.ref = "codeScanner" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }

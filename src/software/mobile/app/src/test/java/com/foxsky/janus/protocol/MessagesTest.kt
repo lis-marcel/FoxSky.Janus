@@ -113,4 +113,11 @@ class MessagesTest {
         assertEquals(DoorState.UNKNOWN, s.door)
         assertEquals(LockState.FAULT, LockStatus.decode(byteArrayOf(4, 0, 50, 0)).lock)
     }
+
+    @Test
+    fun doorCodesMatchProtocol() {
+        // Wartości wprost z protocol.md: test ma wyłapać zmianę po jednej stronie.
+        val doors = (0..2).map { LockStatus.decode(byteArrayOf(1, it.toByte(), 50, 0)).door }
+        assertEquals(listOf(DoorState.UNKNOWN, DoorState.CLOSED, DoorState.OPEN), doors)
+    }
 }

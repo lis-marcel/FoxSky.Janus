@@ -45,6 +45,12 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // session/ i transport/: funkcje suspend, Mutex, delay.
+    implementation(libs.kotlinx.coroutines.core)
+    // transport/BleTransport: BLE na korutynach zamiast callbacków BluetoothGatt.
+    implementation(libs.kable)
+    // ui/add: skan QR naklejki bez uprawnienia do aparatu.
+    implementation(libs.play.services.code.scanner)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)

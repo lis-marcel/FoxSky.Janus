@@ -130,8 +130,8 @@ class FakeLock(
         }
         // Przy BUSY pozycja jest w ruchu, więc lock = UNKNOWN (protocol.md, „Kody wyniku”).
         val lock = if (result == ResultCode.BUSY) LockState.UNKNOWN else lockState
-        // door: kontaktron jeszcze nieobsługiwany (protocol.md, „Do ustalenia”).
-        val status = LockStatus(lock, DoorState.CLOSED, batteryPercent, charging).encode()
+        // door: kontaktron jeszcze nieobsługiwany, więc UNKNOWN, jak w firmware.
+        val status = LockStatus(lock, DoorState.UNKNOWN, batteryPercent, charging).encode()
         return Frame(MsgType.RESULT, auth.resultBuild(result, status, data))
     }
 

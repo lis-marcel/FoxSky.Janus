@@ -19,11 +19,18 @@
          odtworzona lista zamków na nowym telefonie zawierałaby zamki, których nie da
          się otworzyć. Nowy telefon trzeba dodać do zamka od nowa. -->
     <application
+        android:name=".JanusApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- Skaner kodów QR z Google Play: moduł pobiera się przy instalacji ze sklepu,
+             a w wersji z Android Studio przy pierwszym skanowaniu. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">

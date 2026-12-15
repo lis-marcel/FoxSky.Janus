@@ -2,6 +2,7 @@ package com.foxsky.janus.crypto
 
 import com.foxsky.janus.protocol.Hex
 import com.foxsky.janus.protocol.Proto
+import java.math.BigInteger
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -27,14 +28,34 @@ object LockCrypto {
      */
     private val P256_SPKI_PREFIX = Hex.decode("3059301306072A8648CE3D020106082A8648CE3D030107034200")
 
+    // Parametry krzywej P-256 (secp256r1): y² = x³ − 3x + b (mod p).
+    private val P256_P = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
+    private val P256_B = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
+
     private val random = SecureRandom()
 
-    /** 91 B, stały nagłówek, punkt nieskompresowany (0x04) i poprawny klucz EC. */
+    /** 91 B, stały nagłówek, punkt nieskompresowany (0x04) leżący na krzywej. */
     fun isP256PublicKey(der: ByteArray): Boolean =
         der.size == Proto.PK_LEN &&
             der.copyOf(P256_SPKI_PREFIX.size).contentEquals(P256_SPKI_PREFIX) &&
             der[P256_SPKI_PREFIX.size] == 0x04.toByte() &&
+            onCurve(der.copyOfRange(P256_SPKI_PREFIX.size + 1, Proto.PK_LEN)) &&
             parsePublicKey(der) != null
+
+    /**
+     * Czy punkt X ‖ Y leży na krzywej. KeyFactory na PC (SunEC) tego nie
+     * sprawdza, a mbedTLS w zamku tak, więc liczymy sami: telefon ma odrzucać
+     * te same klucze co zamek. Kofaktor P-256 to 1, więc każdy punkt na
+     * krzywej należy do właściwej podgrupy i nic więcej nie trzeba sprawdzać.
+     */
+    private fun onCurve(xy: ByteArray): Boolean {
+        val x = BigInteger(1, xy.copyOfRange(0, 32))
+        val y = BigInteger(1, xy.copyOfRange(32, 64))
+        if (x >= P256_P || y >= P256_P) return false
+        val left = y.multiply(y).mod(P256_P)
+        val right = x.pow(3).subtract(x.multiply(BigInteger.valueOf(3))).add(P256_B).mod(P256_P)
+        return left == right
+    }
 
     /**
      * true tylko dla poprawnego podpisu. Zły klucz, zepsuty DER albo podpis

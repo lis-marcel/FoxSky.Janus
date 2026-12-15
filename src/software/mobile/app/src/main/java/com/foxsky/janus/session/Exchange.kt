@@ -24,8 +24,8 @@ class UntrustedLockException(message: String) : Exception(message)
 /** Na odpowiedź bez ruchu: weryfikacja i podpis ECDSA w zamku. Do sprawdzenia na płytce. */
 internal const val RESPONSE_TIMEOUT_MS = 2_000L
 
-/** protocol.md: na RESULT po LOCK i UNLOCK telefon czeka do ok. 3,5 s, bo zamek odpowiada po ruchu. */
-internal const val MOTION_TIMEOUT_MS = 3_500L
+/** protocol.md: na RESULT po LOCK i UNLOCK telefon czeka do 14 s, bo zamek odpowiada po ruchu (do 13 s). */
+internal const val MOTION_TIMEOUT_MS = 14_000L
 
 /** Kody, przy których zamek nie sprawdził podpisu albo go odrzucił: status to wtedy same zera. */
 internal val UNVERIFIED_RESULTS = setOf(ResultCode.AUTH_FAILED, ResultCode.EXPIRED, ResultCode.LOCKED_OUT)

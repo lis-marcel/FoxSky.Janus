@@ -32,6 +32,15 @@ class LockCryptoTest {
     }
 
     @Test
+    fun rejectsPointOffCurve() {
+        // Zmieniony ostatni bajt Y: nagłówek i długość się zgadzają, ale punkt nie leży
+        // na krzywej. mbedTLS w zamku odrzuca taki klucz, więc telefon też musi.
+        val der = SoftwareEcKey.generate().publicKeyDer.copyOf()
+        der[der.size - 1] = (der[der.size - 1] + 1).toByte()
+        assertFalse(LockCrypto.isP256PublicKey(der))
+    }
+
+    @Test
     fun signAndVerify() {
         val key = SoftwareEcKey.generate()
         val data = "JANUS-CMD".toByteArray()

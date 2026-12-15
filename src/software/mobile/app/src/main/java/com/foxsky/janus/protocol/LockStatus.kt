@@ -9,11 +9,11 @@ enum class LockState(val code: Int) {
     FAULT(4),
 }
 
-/** Pole `door`. UNKNOWN: wartość spoza 0/1, bo obsługa kontaktronu jest jeszcze „do ustalenia”. */
-enum class DoorState {
-    CLOSED,
-    OPEN,
-    UNKNOWN,
+/** Pole `door`. Dopóki zamek nie obsługuje kontaktronu, zawsze wysyła UNKNOWN. */
+enum class DoorState(val code: Int) {
+    UNKNOWN(0),
+    CLOSED(1),
+    OPEN(2),
 }
 
 /** Status (4 B): `lock u8`, `door u8`, `battery u8` (%), `flags u8` (bit 0: ładowanie). */
@@ -25,11 +25,7 @@ class LockStatus(
 ) {
     fun encode(): ByteArray = u8Bytes(
         lock.code,
-        when (door) {
-            DoorState.CLOSED -> 0
-            DoorState.OPEN -> 1
-            DoorState.UNKNOWN -> 0xFF
-        },
+        door.code,
         batteryPercent,
         if (charging) 0x01 else 0x00,
     )
@@ -40,11 +36,7 @@ class LockStatus(
             // Nieznane wartości (np. z nowszego firmware) pokazujemy jako „nie wiadomo”,
             // zamiast zrywać sesję: status służy tylko do wyświetlenia.
             val lock = LockState.entries.firstOrNull { it.code == bytes[0].u8() } ?: LockState.UNKNOWN
-            val door = when (bytes[1].u8()) {
-                0 -> DoorState.CLOSED
-                1 -> DoorState.OPEN
-                else -> DoorState.UNKNOWN
-            }
+            val door = DoorState.entries.firstOrNull { it.code == bytes[1].u8() } ?: DoorState.UNKNOWN
             return LockStatus(lock, door, bytes[2].u8().coerceAtMost(100), (bytes[3].u8() and 0x01) != 0)
         }
     }
