@@ -7,7 +7,8 @@
  * Kawałek 3: zablokowanie wykrywane z postępu POT, nadmierny prąd z ISEN,
  *            szczyt prądu w raporcie.
  * Później:   kanały, kalibracja i uśrednianie ADC przeniesione do adc_shared,
- *            bo z ADC1 korzysta też io (VBAT).
+ *            bo z ADC1 korzysta też io (VBAT); wykrywanie odłączonego
+ *            potencjometru osobną próbą z pull-upem (pot_connected).
  */
 #include "lock_ctrl.h"
 
@@ -29,6 +30,12 @@ static const char *TAG = "lock_ctrl";
 /* Suwak idzie przez R14 4k7 na C7 47n; z rezystancją samego potencjometru
  * (do 2,5k) stała czasowa to ok. 0,35 ms. 2 ms to ponad 5 stałych czasowych. */
 #define POT_SETTLE_US   2000
+/* Próba podłączenia (pot_connected). Wewnętrzny pull-up ma ok. 45k, więc C7
+ * ładuje się ze stałą ok. 2 ms; 2 takty to 10–20 ms, czyli co najmniej 4 stałe. */
+#define POT_TEST_TICKS  2
+/* Podłączony potencjometr 10k daje w próbie najwyżej ok. 0,5 V, odłączony
+ * ok. 3,2 V (przeciw pull-upowi ciągnie wtedy tylko R17 1M). */
+#define POT_TEST_OPEN_MV 1500
 /* Hamowanie przed wybiegiem, żeby gałka mniej przejeżdżała cel. Do strojenia. */
 #define BRAKE_MS        50
 /* ESP_LOGI z formatowaniem potrzebuje ok. 2 kB stosu; reszta to zapas. */
@@ -55,21 +62,14 @@ static lock_target_t s_target;
 static atomic_bool s_busy;    /* ustawia move(), zeruje zadanie po zakończeniu ruchu */
 static atomic_bool s_abort;   /* ustawia abort(), zeruje move() przed nowym ruchem */
 
-/* Silnik pierwszy, żeby sprzęgło nie rozłączało się pod obciążeniem;
- * przetwornica ostatnia, bo zasila i silnik, i sprzęgło. */
+/* Stan spoczynku. Silnik pierwszy, żeby sprzęgło nie rozłączało się pod
+ * obciążeniem; przetwornica po nich, bo zasila i silnik, i sprzęgło. */
 static void drive_off(void)
 {
     gpio_set_level(PIN_MOTOR_IN1, 0);
     gpio_set_level(PIN_MOTOR_IN2, 0);
     gpio_set_level(PIN_CLUTCH_EN, 0);
     gpio_set_level(PIN_BOOST_EN, 0);
-}
-
-/* Pełny stan spoczynku, łącznie z zasilaniem POT. Po ruchu używamy drive_off(),
- * bo POT musi jeszcze zostać włączony na odczyt pozycji końcowej. */
-static void drive_all_off(void)
-{
-    drive_off();
     gpio_set_level(PIN_POT_SUPPLY, 0);
 }
 
@@ -83,7 +83,7 @@ static void outputs_safe_init(void)
         .mode = GPIO_MODE_OUTPUT,
     };
     /* Poziom ustawiamy przed przełączeniem na wyjście, żeby nie było szpilki. */
-    drive_all_off();
+    drive_off();
     ESP_ERROR_CHECK(gpio_config(&cfg));
 }
 
@@ -140,6 +140,57 @@ static bool pot_sample(uint16_t *mv)
 {
     return adc_shared_read_mv(&s_pot, mv) == ESP_OK &&
            classify_pot(*mv) != LOCK_POS_FAULT;
+}
+
+/* Czy suwak jest podłączony. Z samej pozycji tego nie widać: krańce zajmują
+ * oba końce skali, a suwak ściągnięty do masy przez R17 daje ok. 8 mV, czyli
+ * to samo co LOCKED. Przy POT_SUPPLY = 0 oba końce potencjometru są na masie,
+ * więc pull-up podniesie napięcie tylko wtedy, gdy suwak wisi w powietrzu.
+ * Wołać przy wyłączonym POT_SUPPLY, czyli nigdy w pętli ruchu. */
+static bool pot_connected(void)
+{
+    static int last = -1;   /* log tylko przy zmianie, bo pozycję czytamy często */
+    uint16_t mv = 0;
+    gpio_pullup_en(PIN_POT);
+    vTaskDelay(POT_TEST_TICKS);
+    const esp_err_t err = adc_shared_read_mv(&s_pot, &mv);
+    gpio_pullup_dis(PIN_POT);       /* zawsze, bo zafałszowałby pomiar pozycji */
+    /* Nieudany odczyt jak brak potencjometru: w obu przypadkach nie znamy pozycji. */
+    const bool connected = err == ESP_OK && mv < POT_TEST_OPEN_MV;
+    if (connected != last) {
+        last = connected;
+        if (connected) {
+            ESP_LOGI(TAG, "potencjometr podłączony (próba %u mV)", mv);
+        } else {
+            ESP_LOGE(TAG, "potencjometr odłączony (próba %u mV)", mv);
+        }
+    }
+    return connected;
+}
+
+static void pot_power_on(void)
+{
+    gpio_set_level(PIN_POT_SUPPLY, 1);
+    /* Aktywne czekanie, bo przy FREERTOS_HZ=100 najkrótszy vTaskDelay to 10 ms. */
+    esp_rom_delay_us(POT_SETTLE_US);
+}
+
+/* Pełny pomiar pozycji poza pętlą ruchu. Potencjometr zasilamy tylko na ten
+ * czas: stale włączony brałby ok. 0,3 mA z baterii, a zamek przez większość
+ * życia śpi. Odłączony potencjometr to FAULT i 0 mV. */
+static esp_err_t position_measure(lock_pos_t *pos, uint16_t *pot_mv)
+{
+    *pos = LOCK_POS_FAULT;
+    *pot_mv = 0;
+    if (!pot_connected()) {
+        return ESP_OK;
+    }
+    pot_power_on();
+    const esp_err_t err = adc_shared_read_mv(&s_pot, pot_mv);
+    gpio_set_level(PIN_POT_SUPPLY, 0);
+    ESP_RETURN_ON_ERROR(err, TAG, "odczyt POT");
+    *pos = classify_pot(*pot_mv);
+    return ESP_OK;
 }
 
 /* Czekanie po jednym takcie (10 ms), żeby abort działał także w trakcie
@@ -288,12 +339,11 @@ static void lock_ctrl_task(void *arg)
         /* Czas od polecenia do wyłączenia napędu, czyli to, co widzi użytkownik. */
         const int64_t start_us = esp_timer_get_time();
 
-        /* POT zasilony przez cały ruch, bo pętla czyta go co 10 ms. */
-        gpio_set_level(PIN_POT_SUPPLY, 1);
-        esp_rom_delay_us(POT_SETTLE_US);
-
-        lock_motion_report_t r = { .target = target };
-        r.result = motion_execute(target, &r.peak_isen_mv);
+        lock_motion_report_t r = { .target = target, .result = LOCK_MOTION_POT_FAULT };
+        if (pot_connected()) {
+            pot_power_on();     /* na cały ruch, bo pętla czyta POT co 10 ms */
+            r.result = motion_execute(target, &r.peak_isen_mv);
+        }
 
         /* Jedyne miejsce wyłączenia napędu po ruchu, wspólne dla każdego wyniku.
          * IN1=IN2=1 to w DRV8251 hamowanie: zwiera uzwojenie silnika. */
@@ -303,9 +353,14 @@ static void lock_ctrl_task(void *arg)
         drive_off();
 
         /* Odczyt po zwolnieniu sprzęgła: raport pokazuje, gdzie gałka
-         * naprawdę została, a nie gdzie była w chwili decyzji o stopie. */
-        r.final_pos = pot_sample(&r.final_pot_mv) ? classify_pot(r.final_pot_mv) : LOCK_POS_FAULT;
-        gpio_set_level(PIN_POT_SUPPLY, 0);
+         * naprawdę została, a nie gdzie była w chwili decyzji o stopie.
+         * Błąd odczytu zostawia FAULT. */
+        position_measure(&r.final_pos, &r.final_pot_mv);
+        /* Przewód suwaka urwany w trakcie zamykania wygląda w pętli jak
+         * dojechanie do celu. Silnik wtedy staje, ale sukcesu nie zgłaszamy. */
+        if (r.result == LOCK_MOTION_OK && r.final_pos == LOCK_POS_FAULT) {
+            r.result = LOCK_MOTION_POT_FAULT;
+        }
         r.duration_ms = (uint32_t)((esp_timer_get_time() - start_us) / 1000);
 
         ESP_LOGI(TAG, "ruch do %s: %s, POT %u mV, ISEN szczyt %u mV, %lu ms",
@@ -386,17 +441,5 @@ esp_err_t lock_ctrl_read_position(lock_pos_t *pos, uint16_t *pot_mv)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* Potencjometr zasilamy tylko na czas pomiaru: stale włączony brałby
-     * ok. 0,3 mA z baterii, a zamek przez większość życia śpi. */
-    gpio_set_level(PIN_POT_SUPPLY, 1);
-    /* Aktywne czekanie, bo przy FREERTOS_HZ=100 najkrótszy vTaskDelay to 10 ms. */
-    esp_rom_delay_us(POT_SETTLE_US);
-    uint16_t mv = 0;
-    const esp_err_t err = adc_shared_read_mv(&s_pot, &mv);
-    gpio_set_level(PIN_POT_SUPPLY, 0);
-    ESP_RETURN_ON_ERROR(err, TAG, "odczyt POT");
-
-    *pot_mv = mv;
-    *pos = classify_pot(mv);
-    return ESP_OK;
+    return position_measure(pos, pot_mv);
 }

@@ -23,7 +23,7 @@ typedef enum {
     LOCK_POS_UNKNOWN,
     LOCK_POS_LOCKED,
     LOCK_POS_UNLOCKED,
-    LOCK_POS_FAULT,          /* odczyt poza zakresem montażu: urwany przewód POT */
+    LOCK_POS_FAULT,          /* potencjometr odłączony albo odczyt poza zakresem montażu */
 } lock_pos_t;
 
 /* Każdy wynik oznacza, że silnik, sprzęgło i przetwornica są już wyłączone. */
@@ -85,6 +85,7 @@ esp_err_t lock_ctrl_move(lock_target_t target);
 /* Przerywa trwający ruch (np. niski VBAT). Bez ruchu nic nie robi. */
 void lock_ctrl_abort(void);
 
-/* Czyta pozycję teraz (zasilanie POT włączane tylko na pomiar).
+/* Czyta pozycję teraz (zasilanie POT włączane tylko na pomiar). Najpierw
+ * sprawdza, czy potencjometr jest podłączony, więc trwa do ok. 25 ms.
  * ESP_ERR_INVALID_STATE w trakcie ruchu, bo wtedy POT czyta pętla ruchu. */
 esp_err_t lock_ctrl_read_position(lock_pos_t *pos, uint16_t *pot_mv);

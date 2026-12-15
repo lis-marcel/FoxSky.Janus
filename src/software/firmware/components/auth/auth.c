@@ -315,7 +315,7 @@ static unsigned users_count(void)
     return n;
 }
 
-static void identity_log(void)
+void auth_identity_log(void)
 {
     char lock_id_hex[2 * PROTO_LOCK_ID_LEN + 1];
     char code_hex[2 * PROTO_CODE_LEN + 1];
@@ -341,7 +341,7 @@ esp_err_t auth_init(void)
     ESP_RETURN_ON_ERROR(nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs), TAG, "nvs_open");
     ESP_RETURN_ON_ERROR(identity_load(), TAG, "tożsamość");
     ESP_RETURN_ON_ERROR(users_load(), TAG, "lista użytkowników");
-    identity_log();
+    auth_identity_log();
     ESP_LOGI(TAG, "użytkownicy: %u z %d", users_count(), PROTO_MAX_USERS);
     return ESP_OK;
 }

@@ -325,6 +325,7 @@ static void handle_button(io_button_event_t button)
         /* Ponowne przytrzymanie w otwartym oknie liczy 60 s od nowa. */
         s_pairing_until_ms = now_ms() + PAIRING_WINDOW_MS;
         ESP_LOGI(TAG, "X2 3 s: okno parowania na %d s", PAIRING_WINDOW_MS / 1000);
+        auth_identity_log();
         break;
     case IO_BTN_BOTH_LONG:
         /* Przyczynę błędu loguje auth; tu tylko nie udajemy udanego resetu. */
@@ -529,9 +530,10 @@ static void core_task(void *arg)
                 handle_ble(&ev.ble);
                 break;
             }
-        } else if (!s_moving) {
+        } else if (!s_moving && s_pairing_until_ms == 0) {
             /* TYMCZASOWE: bez zdarzeń log do kalibracji krańców (wypada też
-             * na końcu sygnału LED). W trakcie ruchu POT czyta lock_ctrl. */
+             * na końcu sygnału LED). W trakcie ruchu POT czyta lock_ctrl,
+             * a w oknie parowania log milczy, żeby kod QR nie uciekł z ekranu. */
             log_status("okresowo");
         }
         /* Po każdym zdarzeniu i po każdym upływie czasu: zmiana stanu albo

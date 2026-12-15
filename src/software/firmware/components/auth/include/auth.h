@@ -53,6 +53,11 @@ typedef struct {
  * starcie źródłem entropii jest SAR ADC, które adc_shared potem konfiguruje. */
 esp_err_t auth_init(void);
 
+/* Treść QR z naklejki i początek klucza zamka do logu. Poza startem core woła
+ * to przy otwarciu okna parowania: kod jest potrzebny właśnie wtedy, a linie
+ * z samego startu łatwo przegapić, zanim otworzy się konsola USB. */
+void auth_identity_log(void);
+
 /* lock_id do reklam BLE. Nie zmienia się od auth_init, więc main odczytuje
  * go przed startem zadań i podaje do ble_link_init: ble_link nie zależy
  * wtedy od auth. */

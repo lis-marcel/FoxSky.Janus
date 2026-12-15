@@ -17,17 +17,33 @@
 static const char *TAG = "janus";
 
 /*
- * TYMCZASOWE wartości do pierwszego uruchomienia: krańców jeszcze nie znamy,
- * ruchu w tym kawałku nie ma, więc niczym nie ryzykujemy. Po pomiarze
- * wpisujemy tu prawdziwe krańce i zakres poprawnych odczytów.
+ * Wartości dla zamka bazowego (protocol.md, Pozycja gałki): pełna droga gałki
+ * to 2,75 obrotu, a przełożenie 1:3,64 zamienia ją na ok. 10 obrotów
+ * potencjometru, czyli prawie cały jego zakres (ok. 1170 mV na obrót gałki).
+ *
+ * Krańce: zamknięty do 200 mV, otwarty od 3100 mV. lock_ctrl opisuje kraniec
+ * jako cel ± tolerancja, a nam zależy tylko na wewnętrznym progu, więc cele
+ * leżą na zewnątrz: 0 + 200 i 3300 - 200. Ruch kończy się na progu, celu
+ * odczyt nie osiąga: przez R13 (220R) potencjometr 10k daje najwyżej ok.
+ * 3210 mV. Próg 3100 zostawia ok. 110 mV zapasu, żeby silnik stanął, zanim
+ * potencjometr oprze się o swój ogranicznik.
+ *
+ * Krańce zajmują oba końce skali, więc zakres poprawnych odczytów obejmuje
+ * wszystko. Odłączony potencjometr (ok. 8 mV, jak zamknięty zamek) wykrywa
+ * osobna próba w lock_ctrl.
+ *
+ * TYMCZASOWE są nadal kierunek i czas sprzęgła, do sprawdzenia z przekładnią.
  */
 static const lock_ctrl_config_t k_lock_cfg = {
-    .pot_locked_mv = 1000,
-    .pot_unlocked_mv = 2000,
-    .pot_tolerance_mv = 50,
-    .pot_valid_min_mv = 150,
-    .pot_valid_max_mv = 3050,
-    .forward_increases_pot = true,
+    .pot_locked_mv = 0,
+    .pot_unlocked_mv = 3300,
+    .pot_tolerance_mv = 200,
+    .pot_valid_min_mv = 0,
+    .pot_valid_max_mv = 3400,
+    .forward_increases_pot = false,
+    /* Zmierzone na drzwiach: 2 obroty gałki trwają ok. 7 s, czyli ok. 330 mV/s
+     * na potencjometrze i ok. 100 mV w jednym oknie. Próg 20 mV przepuszcza
+     * więc nawet ruch pięć razy wolniejszy (rozruch, przeskoki mechanizmu). */
     .stall_window_ms = 300,
     .stall_min_progress_mv = 20,
     .isen_limit_mv = 0,         /* ISEN zwarte do masy: pomiar prądu wyłączony */
@@ -36,7 +52,10 @@ static const lock_ctrl_config_t k_lock_cfg = {
      * 10 ms to najkrótsze sensowne czekanie przy takcie FreeRTOS 10 ms. */
     .boost_settle_ms = 10,
     .clutch_engage_ms = 100,
-    .motion_timeout_ms = 3000,
+    /* Ostatnia linia obrony, gdy postęp jest, ale za wolny. Droga między
+     * progami trwa ok. 9 s; reszta to zapas na ruch wolniejszy o 1/4. Ta sama
+     * liczba jest w protocol.md, bo telefon czeka na wynik niewiele dłużej. */
+    .motion_timeout_ms = 13000,
 };
 
 void app_main(void)
