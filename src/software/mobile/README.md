@@ -11,7 +11,7 @@ Kotlin, Jetpack Compose, minSdk 31 (Android 12), AGP 9.3 z wbudowanym Kotlinem 2
 | `session/` | parowanie (`Pairing`) i sesja HELLO → CHALLENGE → COMMAND → RESULT (`LockSession`); symulowany zamek (`FakeLock`) | gotowe, testy |
 | `transport/` | `LockTransport`, `LockConnector`: BLE na Kable (`BleTransport`) i symulowany zamek | gotowe; BLE do sprawdzenia z płytką |
 | `data/` | zapamiętane zamki (`LockStore`, SharedPreferences) | gotowe, testy |
-| `ui/` | ekrany Compose z tablicy | „Moje zamki”, „Dodaj zamek”, „Zamek”; reszta później |
+| `ui/` | ekrany Compose z tablicy, kody QR (`ui/qr`) | „Moje zamki”, „Dodaj zamek”, „Zamek”, „Użytkownicy”, „Dodaj użytkownika”, „Mój klucz” |
 
 `protocol/`, `crypto/` i `session/` nie zależą od Androida, więc testujemy je na PC (`app/src/test`). To one odpowiadają za bezpieczeństwo.
 
@@ -27,6 +27,13 @@ Testy w `session/` sprawdzają zwykłą pracę, role i scenariusze ataku: podmie
 
 Bez płytki: „Dodaj zamek demo” paruje z `FakeLock` w pamięci telefonu, tym samym kodem sesji co z prawdziwym zamkiem.
 
+## Drugi telefon (wymaga dwóch telefonów)
+1. Nowy telefon: „Moje zamki” → „Mój klucz”; pokazuje kod `JANUSKEY1`.
+2. Telefon OWNER albo ADMIN: „Zamek” → „Użytkownicy” → „Dodaj użytkownika”, zeskanuj klucz, wybierz nazwę i rolę, „Dodaj do zamka” (ADD_USER).
+3. Telefon administratora pokazuje zaproszenie `JANUSINV1`; nowy telefon na ekranie „Mój klucz” → „Zeskanuj zaproszenie”. Zamek zapisuje się i od razu odświeża stan, co sprawdza, że ADD_USER się udało.
+
+Zamek demo żyje tylko w telefonie, który go utworzył, więc zaproszenie do niego nie zadziała na innym telefonie.
+
 ## Budowanie i testy
 - Aplikacja: Run w Android Studio albo `gradlew assembleDebug`.
 - Testy na PC: prawy klik na `app/src/test` → Run Tests albo `gradlew testDebugUnitTest`.
@@ -38,4 +45,5 @@ Bez płytki: „Dodaj zamek demo” paruje z `FakeLock` w pamięci telefonu, tym
 
 ## Biblioteki (dochodzą w krokach, w których są potrzebne)
 - teraz: Compose UI 1.12.1, Material 3 1.4.0, activity-compose 1.13.0, kotlinx-coroutines 1.11.0, Kable 0.46.0 (BLE; ostatnie wydanie zbudowane Kotlinem 2.4), Google code scanner 16.1.0 (odczyt QR bez uprawnienia do aparatu);
-- potem: ZXing core (generowanie kodów QR do udostępniania). DataStore i Navigation Compose okazały się zbędne: jedna lista zamków mieści się w SharedPreferences, a trzy ekrany przełącza zwykły stan w `MainActivity`.
+- ZXing core 3.5.3: rysowanie kodów QR klucza i zaproszenia (sam koder, czysta Java).
+- DataStore i Navigation Compose okazały się zbędne: jedna lista zamków mieści się w SharedPreferences, a ekrany przełącza zwykły stan w `MainActivity`.

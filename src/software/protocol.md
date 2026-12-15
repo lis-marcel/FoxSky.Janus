@@ -97,9 +97,10 @@ Protokół BLE nie przenosi klucza nowego telefonu do administratora ani `lock_i
 | Kod | Treść | Kto pokazuje |
 |---|---|---|
 | klucz | `JANUSKEY1:<pk>:<name>` | nowy telefon („Mój klucz”) |
-| zaproszenie | `JANUSINV1:<lock_id>:<user_id>:<pk_L>:<lock_name>` | administrator, po udanym ADD_USER |
+| zaproszenie | `JANUSINV1:<lock_id>:<user_id>:<role>:<pk_L>:<lock_name>` | administrator, po udanym ADD_USER |
 
 - `pk`, `pk_L`: 91 B, 182 znaki. `lock_id`: 16 znaków. `user_id`: 2 znaki, nadany w `data` odpowiedzi na ADD_USER; nowy telefon potrzebuje go do HELLO.
+- `role`: 2 znaki, rola nadana w ADD_USER (02 ADMIN, 03 USER). Nowy telefon nie może jej sprawdzić w zamku (USER nie ma LIST_USERS), więc dostaje ją w zaproszeniu i na jej podstawie pokazuje albo ukrywa zarządzanie użytkownikami. To tylko podpowiedź dla ekranów: o uprawnieniach decyduje rola zapisana w zamku.
 - `name`: nazwa proponowana dla nowego użytkownika, UTF-8 do 16 B, może być pusta. Administrator może ją zmienić przed ADD_USER.
 - `lock_name`: nazwa zamka z telefonu administratora, UTF-8 do 32 B, może być pusta. Zamek jej nie zna; to tylko podpowiedź dla nowego telefonu.
 - Przebieg: nowy telefon pokazuje klucz → administrator skanuje go i wysyła ADD_USER → administrator pokazuje zaproszenie → nowy telefon skanuje je i zapisuje zamek.
