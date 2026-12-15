@@ -32,8 +32,8 @@ static const char *TAG = "core";
 /* Zdarzenia przychodzą rzadko (przyciski, koniec ruchu, ramki po jednej naraz);
  * 8 to zapas na serię naciśnięć, zanim core zdąży je obsłużyć. */
 #define QUEUE_LEN       8
-/* Najwięcej bierze weryfikacja i składanie podpisów ECDSA w auth: test bez
- * telefonu zużył do 3700 B. Reszta to zapas na ramki i logi. */
+/* Najwięcej bierze weryfikacja i składanie podpisów ECDSA w auth. Zmierzone
+ * na płytce: z aplikacją do 2580 B, w teście samego auth do 3700 B. */
 #define TASK_STACK      6144
 /* Niżej niż lock_ctrl (5), bo pętla ruchu jest pilniejsza niż decyzje;
  * wyżej niż io (3), żeby zdarzenie z io było obsłużone od razu po wysłaniu. */
@@ -60,6 +60,7 @@ typedef enum {
     CORE_LOCK_UNLOCKED = 2,
     CORE_LOCK_JAMMED   = 3,
     CORE_LOCK_FAULT    = 4,
+    CORE_LOCK_LOCKED_SINGLE = 5,
 } core_lock_t;
 
 typedef enum {
@@ -140,6 +141,13 @@ static core_lock_t lock_state_read(uint16_t *pot_mv)
         return pos == LOCK_POS_LOCKED ? CORE_LOCK_LOCKED : CORE_LOCK_UNLOCKED;
     case LOCK_POS_FAULT:
         return CORE_LOCK_FAULT;
+    case LOCK_POS_LOCKED_SINGLE:
+        /* Po nieudanym ruchu ważniejsze jest zablokowanie: rygiel miał dojechać
+         * do końca, a stanął w połowie. */
+        if (!s_last_motion_failed) {
+            return CORE_LOCK_LOCKED_SINGLE;
+        }
+        break;
     case LOCK_POS_UNKNOWN:
         break;
     }
@@ -154,6 +162,7 @@ static const char *lock_name(core_lock_t lock)
     case CORE_LOCK_UNLOCKED: return "UNLOCKED";
     case CORE_LOCK_JAMMED:   return "JAMMED";
     case CORE_LOCK_FAULT:    return "FAULT";
+    case CORE_LOCK_LOCKED_SINGLE: return "LOCKED_SINGLE";
     }
     return "?";
 }
@@ -281,6 +290,11 @@ static proto_result_t start_motion(lock_target_t target)
     /* Awarii POT nie sprawdzamy tutaj: lock_ctrl sam odmawia ruchu bez
      * wiarygodnej pozycji i zgłasza POT_FAULT, więc ta reguła jest w jednym miejscu. */
     const esp_err_t err = lock_ctrl_move(target);
+    if (err == ESP_ERR_NOT_ALLOWED) {
+        ESP_LOGW(TAG, "brak kalibracji gałki: odmawiam ruchu");
+        signal_start(SIGNAL_FAIL, SIGNAL_FAIL_MS);
+        return PROTO_RES_NOT_CALIBRATED;
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "lock_ctrl_move: %s", esp_err_to_name(err));
         return PROTO_RES_INTERNAL_ERROR;
@@ -460,9 +474,6 @@ static void handle_ble(const ble_link_event_t *ev)
 {
     if (ev->type == BLE_LINK_EV_FRAME) {
         handle_frame(ev);
-        /* TYMCZASOWE: kontrola TASK_STACK z prawdziwymi ramkami. */
-        ESP_LOGI(TAG, "stos core: najmniej wolnego %u B",
-                 (unsigned)uxTaskGetStackHighWaterMark(NULL));
         return;
     }
     /* Połączenie albo rozłączenie. Nonce i rozpoczęte parowanie nie mogą

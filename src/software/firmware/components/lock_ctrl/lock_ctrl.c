@@ -8,7 +8,8 @@
  *            szczyt prądu w raporcie.
  * Później:   kanały, kalibracja i uśrednianie ADC przeniesione do adc_shared,
  *            bo z ADC1 korzysta też io (VBAT); wykrywanie odłączonego
- *            potencjometru osobną próbą z pull-upem (pot_connected).
+ *            potencjometru osobną próbą z pull-upem (pot_connected);
+ *            punkty gałki z kalibracji zamiast stałych krańców z konfiguracji.
  */
 #include "lock_ctrl.h"
 
@@ -47,6 +48,10 @@ static const char *TAG = "lock_ctrl";
 /* Stan modułu w zmiennych statycznych, a nie w obiekcie przekazywanym przez
  * uchwyt: płytka ma jeden napęd, więc druga instancja nie ma sensu. */
 static lock_ctrl_config_t s_cfg;   /* kopia, żeby wywołujący nie musiał trzymać swojej */
+/* Pisze je tylko set_points i tylko poza ruchem, więc zadanie w trakcie ruchu
+ * czyta je bez blokady. */
+static lock_points_t s_points;
+static bool s_has_points;
 static adc_input_t s_pot;
 static adc_input_t s_isen;
 /* Funkcje API odrzucają wywołania przed init: bez kanałów ADC i zadania
@@ -94,16 +99,6 @@ static bool config_is_valid(const lock_ctrl_config_t *c)
     if (c->pot_valid_min_mv >= c->pot_valid_max_mv) {
         return false;
     }
-    /* Krańce poza zakresem poprawnych odczytów oznaczałyby, że każdy udany
-     * ruch kończy się „awarią POT”. */
-    if (c->pot_locked_mv < c->pot_valid_min_mv || c->pot_locked_mv > c->pot_valid_max_mv ||
-        c->pot_unlocked_mv < c->pot_valid_min_mv || c->pot_unlocked_mv > c->pot_valid_max_mv) {
-        return false;
-    }
-    /* Zachodzące strefy tolerancji dałyby pozycję jednocześnie LOCKED i UNLOCKED. */
-    if (abs((int)c->pot_locked_mv - (int)c->pot_unlocked_mv) <= 2 * (int)c->pot_tolerance_mv) {
-        return false;
-    }
     /* Zerowe limity wyłączyłyby zabezpieczenia ruchu. Przy zerowym progu postępu
      * stojąca gałka nigdy nie zostałaby uznana za zablokowaną. */
     if (c->pot_tolerance_mv == 0 || c->stall_window_ms == 0 || c->stall_min_progress_mv == 0 ||
@@ -118,18 +113,69 @@ static bool config_is_valid(const lock_ctrl_config_t *c)
     return c->isen_limit_mv == 0 || c->isen_blanking_ms < c->motion_timeout_ms;
 }
 
+static bool pot_in_range(uint16_t mv)
+{
+    return mv >= s_cfg.pot_valid_min_mv && mv <= s_cfg.pot_valid_max_mv;
+}
+
+/* Sprawdzamy także tutaj, choć calib sprawdza punkty przy zapisie: od nich
+ * zależy, gdzie stanie silnik, a wpis w NVS mógł zrobić inny firmware. */
+static bool points_are_valid(const lock_points_t *p)
+{
+    /* Punkt poza zakresem poprawnych odczytów oznaczałby, że każdy udany
+     * ruch kończy się „awarią POT”. */
+    if (!pot_in_range(p->unlocked_mv) || !pot_in_range(p->single_mv) ||
+        !pot_in_range(p->locked_mv)) {
+        return false;
+    }
+    const int first = (int)p->single_mv - (int)p->unlocked_mv;
+    const int second = (int)p->locked_mv - (int)p->single_mv;
+    /* Przeciwne znaki znaczą, że jedno przekręcenie nie leży między krańcami. */
+    if ((first > 0) != (second > 0)) {
+        return false;
+    }
+    /* Zachodzące strefy tolerancji dałyby dwie pozycje naraz. */
+    return abs(first) > 2 * (int)s_cfg.pot_tolerance_mv &&
+           abs(second) > 2 * (int)s_cfg.pot_tolerance_mv;
+}
+
+/* Droga gałki od punktu „otwarty” w stronę „zamknięty”, w mV. Reszta kodu liczy
+ * na niej, a nie na napięciu, więc nie musi wiedzieć, czy zamykanie zwiększa,
+ * czy zmniejsza odczyt (drzwi lewe i prawe). */
+static int travel_mv(uint16_t mv)
+{
+    const int d = (int)mv - (int)s_points.unlocked_mv;
+    return s_points.locked_mv > s_points.unlocked_mv ? d : -d;
+}
+
+/* Ile zostało do celu; ujemne, gdy gałka jest już za nim. */
+static int remaining_mv(lock_target_t target, uint16_t mv)
+{
+    const int travel = travel_mv(mv);
+    return target == LOCK_TARGET_LOCKED ? travel_mv(s_points.locked_mv) - travel : travel;
+}
+
 static lock_pos_t classify_pot(uint16_t mv)
 {
-    /* Awaria sprawdzana pierwsza: strefa tolerancji krańca może sięgać poza
-     * zakres poprawnych odczytów, a odczyt spoza zakresu nigdy nie jest pozycją. */
-    if (mv < s_cfg.pot_valid_min_mv || mv > s_cfg.pot_valid_max_mv) {
+    /* Awaria sprawdzana pierwsza: strefa krańca jest z zewnątrz otwarta,
+     * a odczyt spoza zakresu nigdy nie jest pozycją. */
+    if (!pot_in_range(mv)) {
         return LOCK_POS_FAULT;
     }
-    if (abs((int)mv - (int)s_cfg.pot_locked_mv) <= s_cfg.pot_tolerance_mv) {
+    if (!s_has_points) {
+        return LOCK_POS_UNKNOWN;
+    }
+    /* Za krańcem to nadal kraniec: przy kalibracji gałka mogła nie stać
+     * na samym oporze, a dalej przekręcony rygiel nie jest mniej zamknięty. */
+    const int tol = s_cfg.pot_tolerance_mv;
+    if (remaining_mv(LOCK_TARGET_LOCKED, mv) <= tol) {
         return LOCK_POS_LOCKED;
     }
-    if (abs((int)mv - (int)s_cfg.pot_unlocked_mv) <= s_cfg.pot_tolerance_mv) {
+    if (remaining_mv(LOCK_TARGET_UNLOCKED, mv) <= tol) {
         return LOCK_POS_UNLOCKED;
+    }
+    if (abs((int)mv - (int)s_points.single_mv) <= tol) {
+        return LOCK_POS_LOCKED_SINGLE;
     }
     return LOCK_POS_UNKNOWN;
 }
@@ -144,7 +190,7 @@ static bool pot_sample(uint16_t *mv)
 
 /* Czy suwak jest podłączony. Z samej pozycji tego nie widać: krańce zajmują
  * oba końce skali, a suwak ściągnięty do masy przez R17 daje ok. 8 mV, czyli
- * to samo co LOCKED. Przy POT_SUPPLY = 0 oba końce potencjometru są na masie,
+ * to samo co gałka na krańcu. Przy POT_SUPPLY = 0 oba końce potencjometru są na masie,
  * więc pull-up podniesie napięcie tylko wtedy, gdy suwak wisi w powietrzu.
  * Wołać przy wyłączonym POT_SUPPLY, czyli nigdy w pętli ruchu. */
 static bool pot_connected(void)
@@ -235,8 +281,6 @@ static void motor_run(bool increase_pot)
  * miejscu dla każdego wyniku, więc żaden return nie zostawi włączonego silnika. */
 static lock_motion_result_t motion_execute(lock_target_t target, uint16_t *peak_isen_mv)
 {
-    const int target_mv = (target == LOCK_TARGET_LOCKED) ? s_cfg.pot_locked_mv
-                                                         : s_cfg.pot_unlocked_mv;
     const int tol = s_cfg.pot_tolerance_mv;
     uint16_t mv;
 
@@ -245,15 +289,14 @@ static lock_motion_result_t motion_execute(lock_target_t target, uint16_t *peak_
     if (!pot_sample(&mv)) {
         return LOCK_MOTION_POT_FAULT;
     }
-    if (abs(target_mv - (int)mv) <= tol) {
+    if (remaining_mv(target, mv) <= tol) {
         return LOCK_MOTION_OK;
     }
-    /* Kierunek ustalony raz na cały ruch. Gdy gałka minie cel, zatrzymujemy się
-     * zamiast cofać, bo cofanie mogłoby się zamienić w oscylację wokół celu. */
-    const bool increase = target_mv > (int)mv;
-    /* Mnożnik kierunku: dir * (cel - POT) to odległość do celu mierzona
-     * w kierunku ruchu, dodatnia, dopóki gałka nie minie celu. */
-    const int dir = increase ? 1 : -1;
+    /* Kierunek wynika z punktów i jest stały na cały ruch. Gdy gałka minie cel,
+     * zatrzymujemy się zamiast cofać, bo cofanie mogłoby się zamienić
+     * w oscylację wokół celu. */
+    const bool increase = (target == LOCK_TARGET_LOCKED) ==
+                          (s_points.locked_mv > s_points.unlocked_mv);
 
     gpio_set_level(PIN_BOOST_EN, 1);
     if (wait_ms_or_abort(s_cfg.boost_settle_ms)) {
@@ -275,7 +318,7 @@ static lock_motion_result_t motion_execute(lock_target_t target, uint16_t *peak_
     /* Postęp sprawdzamy w kolejnych oknach: na początku okna zapamiętujemy
      * odległość do celu, na końcu sprawdzamy, o ile zmalała. */
     int64_t window_start_us = motor_start_us;
-    int window_start_remaining = dir * (target_mv - (int)mv);
+    int window_start_remaining = remaining_mv(target, mv);
 
     for (;;) {
         if (atomic_load(&s_abort)) {
@@ -286,7 +329,7 @@ static lock_motion_result_t motion_execute(lock_target_t target, uint16_t *peak_
         }
         /* Wartość ujemna znaczy, że gałka minęła cel między odczytami,
          * co też kończy ruch. */
-        const int remaining = dir * (target_mv - (int)mv);
+        const int remaining = remaining_mv(target, mv);
         if (remaining <= tol) {
             return LOCK_MOTION_OK;
         }
@@ -403,11 +446,32 @@ esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg, lock_ctrl_done_cb_t done
     return ESP_OK;
 }
 
+esp_err_t lock_ctrl_set_points(const lock_points_t *points)
+{
+    ESP_RETURN_ON_FALSE(points, ESP_ERR_INVALID_ARG, TAG, "brak argumentu");
+    ESP_RETURN_ON_FALSE(s_initialized, ESP_ERR_INVALID_STATE, TAG, "brak init");
+    /* Zmiana punktów w ruchu przestawiłaby cel pod pracującym silnikiem. */
+    ESP_RETURN_ON_FALSE(!atomic_load(&s_busy), ESP_ERR_INVALID_STATE, TAG, "trwa ruch");
+    ESP_RETURN_ON_FALSE(points_are_valid(points), ESP_ERR_INVALID_ARG, TAG,
+                        "złe punkty: %u / %u / %u mV", points->unlocked_mv,
+                        points->single_mv, points->locked_mv);
+    s_points = *points;
+    s_has_points = true;
+    ESP_LOGI(TAG, "punkty: otwarty %u, jedno przekręcenie %u, zamknięty %u mV",
+             points->unlocked_mv, points->single_mv, points->locked_mv);
+    return ESP_OK;
+}
+
 esp_err_t lock_ctrl_move(lock_target_t target)
 {
     ESP_RETURN_ON_FALSE(s_initialized, ESP_ERR_INVALID_STATE, TAG, "brak init");
     ESP_RETURN_ON_FALSE(target == LOCK_TARGET_LOCKED || target == LOCK_TARGET_UNLOCKED,
                         ESP_ERR_INVALID_ARG, TAG, "zły cel");
+    /* Bez punktów nie wiadomo, gdzie zatrzymać silnik. Bez logu błędu, bo przed
+     * pierwszą kalibracją to zwykły stan; odmowę opisuje core. */
+    if (!s_has_points) {
+        return ESP_ERR_NOT_ALLOWED;
+    }
     /* Sprawdzenie i zajęcie w jednym kroku: z dwóch równoczesnych wywołań
      * przejdzie tylko jedno. */
     bool expected = false;

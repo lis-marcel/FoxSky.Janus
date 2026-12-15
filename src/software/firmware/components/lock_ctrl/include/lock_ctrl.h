@@ -17,11 +17,21 @@ typedef enum {
     LOCK_TARGET_UNLOCKED,
 } lock_target_t;
 
+/* Napięcia potencjometru w trzech położeniach gałki, z kalibracji. Mogą rosnąć
+ * albo maleć od otwartego do zamkniętego (drzwi lewe i prawe), byle single
+ * leżał między krańcami. */
+typedef struct {
+    uint16_t unlocked_mv;
+    uint16_t single_mv;      /* zamknięty na jedno przekręcenie */
+    uint16_t locked_mv;      /* zamknięty do końca */
+} lock_points_t;
+
 /* Pozycja odczytana z potencjometru w tej chwili. Nigdy nie jest pamiętana,
- * bo gałkę można przekręcić ręcznie. UNKNOWN = między krańcami. */
+ * bo gałkę można przekręcić ręcznie. UNKNOWN = między punktami albo brak punktów. */
 typedef enum {
     LOCK_POS_UNKNOWN,
     LOCK_POS_LOCKED,
+    LOCK_POS_LOCKED_SINGLE,  /* zamknięty na jedno przekręcenie */
     LOCK_POS_UNLOCKED,
     LOCK_POS_FAULT,          /* potencjometr odłączony albo odczyt poza zakresem montażu */
 } lock_pos_t;
@@ -50,13 +60,11 @@ typedef struct {
  * do kolejki core. Dzięki temu lock_ctrl nie zależy od core. */
 typedef void (*lock_ctrl_done_cb_t)(const lock_motion_report_t *report, void *ctx);
 
-/* Wartości zależne od mechaniki i montażu. W strukturze, a nie w #define,
- * bo krańce poznamy dopiero z testów przekładni i może dojść kalibracja. */
+/* Wartości stałe dla konstrukcji urządzenia. Punkty gałki są osobno
+ * (lock_points_t), bo zależą od drzwi i zmieniają się w trakcie pracy. */
 typedef struct {
     /* Potencjometr */
-    uint16_t pot_locked_mv;
-    uint16_t pot_unlocked_mv;
-    uint16_t pot_tolerance_mv;      /* jak blisko celu uznajemy „dojechał” */
+    uint16_t pot_tolerance_mv;      /* jak blisko punktu uznajemy, że gałka w nim stoi */
     uint16_t pot_valid_min_mv;      /* poniżej: urwany suwak lub zasilanie (R17 ściąga do 0) */
     uint16_t pot_valid_max_mv;      /* powyżej: urwana masa potencjometru */
     bool     forward_increases_pot; /* czy IN1=1/IN2=0 zwiększa napięcie POT */
@@ -78,8 +86,15 @@ typedef struct {
 esp_err_t lock_ctrl_init(const lock_ctrl_config_t *cfg,
                          lock_ctrl_done_cb_t done_cb, void *ctx);
 
+/* Ustawia punkty gałki. Bez nich moduł nie rusza silnikiem, a pozycja to UNKNOWN.
+ * Wołać z main przed startem core albo z zadania core, jak lock_ctrl_move.
+ * ESP_ERR_INVALID_ARG: punkty poza zakresem, za blisko siebie albo w złej
+ * kolejności (zostają poprzednie); ESP_ERR_INVALID_STATE: trwa ruch. */
+esp_err_t lock_ctrl_set_points(const lock_points_t *points);
+
 /* Zleca ruch i od razu wraca; wynik przyjdzie w done_cb.
- * ESP_ERR_INVALID_STATE, jeśli ruch już trwa: nie kolejkujemy poleceń. */
+ * ESP_ERR_INVALID_STATE, jeśli ruch już trwa: nie kolejkujemy poleceń.
+ * ESP_ERR_NOT_ALLOWED, jeśli nie ustawiono punktów. */
 esp_err_t lock_ctrl_move(lock_target_t target);
 
 /* Przerywa trwający ruch (np. niski VBAT). Bez ruchu nic nie robi. */

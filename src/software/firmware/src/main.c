@@ -10,6 +10,7 @@
 #include "adc_shared.h"
 #include "auth.h"
 #include "ble_link.h"
+#include "calib.h"
 #include "core.h"
 #include "io.h"
 #include "lock_ctrl.h"
@@ -17,26 +18,29 @@
 static const char *TAG = "janus";
 
 /*
- * Wartości dla zamka bazowego (protocol.md, Pozycja gałki): pełna droga gałki
- * to 2,75 obrotu, a przełożenie 1:3,64 zamienia ją na ok. 10 obrotów
- * potencjometru, czyli prawie cały jego zakres (ok. 1170 mV na obrót gałki).
+ * TYMCZASOWE, dopóki kalibracji nie da się uruchomić przyciskami: punkty zamka
+ * bazowego dla zamka bez wpisu w NVS, żeby napęd działał jak dotąd. Z tolerancją 200 mV krańce są tam, gdzie były: zamknięty do
+ * 200 mV, otwarty od 3100 mV. Punkt jednego przekręcenia jest obliczony, a nie
+ * zmierzony: jeden obrót gałki (ok. 1170 mV) od najwyższego odczytu (3210 mV).
+ */
+static const lock_points_t k_base_points = {
+    .unlocked_mv = 3300,
+    .single_mv = 2040,
+    .locked_mv = 0,
+};
+
+/*
+ * Liczby zamka bazowego, z których wynikają poniższe wartości (pełna droga
+ * 2,75 obrotu gałki, przełożenie 1:3,64, ok. 1170 mV na obrót): protocol.md,
+ * Pozycja gałki.
  *
- * Krańce: zamknięty do 200 mV, otwarty od 3100 mV. lock_ctrl opisuje kraniec
- * jako cel ± tolerancja, a nam zależy tylko na wewnętrznym progu, więc cele
- * leżą na zewnątrz: 0 + 200 i 3300 - 200. Ruch kończy się na progu, celu
- * odczyt nie osiąga: przez R13 (220R) potencjometr 10k daje najwyżej ok.
- * 3210 mV. Próg 3100 zostawia ok. 110 mV zapasu, żeby silnik stanął, zanim
- * potencjometr oprze się o swój ogranicznik.
- *
- * Krańce zajmują oba końce skali, więc zakres poprawnych odczytów obejmuje
- * wszystko. Odłączony potencjometr (ok. 8 mV, jak zamknięty zamek) wykrywa
- * osobna próba w lock_ctrl.
+ * Krańce mogą leżeć przy obu końcach skali, więc zakres poprawnych odczytów
+ * obejmuje wszystko. Odłączony potencjometr (ok. 8 mV) wykrywa osobna próba
+ * w lock_ctrl.
  *
  * TYMCZASOWE są nadal kierunek i czas sprzęgła, do sprawdzenia z przekładnią.
  */
 static const lock_ctrl_config_t k_lock_cfg = {
-    .pot_locked_mv = 0,
-    .pot_unlocked_mv = 3300,
     .pot_tolerance_mv = 200,
     .pot_valid_min_mv = 0,
     .pot_valid_max_mv = 3400,
@@ -86,6 +90,11 @@ void app_main(void)
     /* Kolejność z core.h: kolejka przed modułami, zadanie core po nich. */
     ESP_ERROR_CHECK(core_init());
     ESP_ERROR_CHECK(lock_ctrl_init(&k_lock_cfg, core_on_motion_done, NULL));
+    /* Bez ESP_ERROR_CHECK: zamek bez kalibracji ma działać dalej (BLE, przyciski),
+     * tylko bez ruchu. Przyczynę loguje calib. */
+    if (calib_load() != ESP_OK) {
+        ESP_ERROR_CHECK(lock_ctrl_set_points(&k_base_points));      /* TYMCZASOWE */
+    }
     ESP_ERROR_CHECK(io_init(core_on_io_event, NULL));
     /* lock_id do reklam bierze main z auth, więc ble_link nie zależy od auth. */
     uint8_t lock_id[PROTO_LOCK_ID_LEN];
