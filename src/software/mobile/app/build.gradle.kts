@@ -51,6 +51,8 @@ dependencies {
     implementation(libs.kable)
     // ui/add: skan QR naklejki bez uprawnienia do aparatu.
     implementation(libs.play.services.code.scanner)
+    // ui/qr: rysowanie kodów QR (klucz telefonu, zaproszenie). Sam koder, bez części Androida.
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)

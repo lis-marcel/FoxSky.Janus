@@ -172,22 +172,23 @@ Jedna tabela dla `result` w RESULT i `status` w PAIR_RESULT. Zakresy: 0x0_ autor
 | 0x03 | LOCKED_OUT | trwa blokada po błędnych podpisach; zamek nie sprawdza podpisu | zera |
 | 0x04 | FORBIDDEN | podpis poprawny, rola nie pozwala na komendę albo na jej cel (nadawaną rolę, usuwanego użytkownika) | tak |
 | 0x05 | BAD_REQUEST | podpis poprawny, komenda nieznana albo złe `args` (także ADD_USER z rolą inną niż ADMIN i USER) | tak |
-| 0x10 | BUSY | trwa ruch (z przycisku albo z innej sesji); dotyczy każdej komendy | tak, `lock` = UNKNOWN |
+| 0x10 | BUSY | trwa ruch (z przycisku albo z innej sesji) albo kalibracja; dotyczy każdej komendy | tak, `lock` = UNKNOWN |
 | 0x11 | LOW_BATTERY | odmowa ruchu: ogniwo poniżej 3,3 V albo brak pomiaru | tak |
 | 0x12 | MOTION_FAILED | ruch nie dojechał do celu (zablokowanie, nadmierny prąd, limit czasu, błąd potencjometru); powód widać w `lock` (JAMMED albo FAULT) | tak |
 | 0x13 | ABORTED | ruch przerwany przyciskiem na zamku | tak |
+| 0x14 | NOT_CALIBRATED | odmowa ruchu: zamek nie ma zapisanych punktów gałki (sekcja „Pozycja gałki”) | tak, `lock` = UNKNOWN albo FAULT |
 | 0x20 | USERS_FULL | ADD_USER przy zajętych wszystkich 8 miejscach | tak |
 | 0x21 | USER_EXISTS | ADD_USER z kluczem, który już jest na liście | tak |
 | 0x22 | NO_SUCH_USER | REMOVE_USER z `user_id`, pod którym nikogo nie ma | tak |
 | 0x30 | PAIRING_CLOSED | PAIR_REQ poza oknem parowania albo przy niepustej liście | (tylko PAIR_RESULT) |
 | 0xFF | INTERNAL_ERROR | błąd po stronie zamka, np. nieudany zapis do NVS | tak |
 
-Kolejność sprawdzania w zamku, gdy pasuje kilka kodów: LOCKED_OUT → EXPIRED → AUTH_FAILED → BAD_REQUEST (nieznana komenda) → FORBIDDEN (komenda) → BAD_REQUEST (złe `args`) → FORBIDDEN (cel: nadawana rola albo rola usuwanego) → BUSY → LOW_BATTERY (tylko LOCK i UNLOCK) → wykonanie.
+Kolejność sprawdzania w zamku, gdy pasuje kilka kodów: LOCKED_OUT → EXPIRED → AUTH_FAILED → BAD_REQUEST (nieznana komenda) → FORBIDDEN (komenda) → BAD_REQUEST (złe `args`) → FORBIDDEN (cel: nadawana rola albo rola usuwanego) → BUSY → LOW_BATTERY (tylko LOCK i UNLOCK) → NOT_CALIBRATED (tylko LOCK i UNLOCK) → wykonanie.
 
 REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_USER przy wykonaniu. Nic to nie zdradza, bo OWNER i ADMIN i tak widzą listę.
 
 ### Status (4 B)
-`lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED, 4 FAULT), `door u8` (0 UNKNOWN, 1 CLOSED, 2 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
+`lock u8` (0 UNKNOWN, 1 LOCKED, 2 UNLOCKED, 3 JAMMED, 4 FAULT, 5 LOCKED_SINGLE), `door u8` (0 UNKNOWN, 1 CLOSED, 2 OPEN), `battery u8` (%), `flags u8` (bit 0: ładowanie).
 
 - `door`: 0 znaczy „nie wiadomo”, tak jak w `lock`. Dopóki zamek nie obsługuje kontaktronu, zawsze wysyła 0, a aplikacja nie pokazuje stanu drzwi.
 - `battery`: przybliżenie z napięcia ogniwa (3,0 V = 0 %, 4,2 V = 100 %), z ostatniego pomiaru poza ruchem silnika. W trakcie ładowania zawyżone.
@@ -195,22 +196,29 @@ REMOVE_USER pustego miejsca nie ma celu do sprawdzenia i kończy się NO_SUCH_US
 
 `lock` jest zawsze liczony z bieżącego odczytu potencjometru:
 - LOCKED / UNLOCKED: gałka stoi na krańcu (także po ręcznym przekręceniu);
-- JAMMED: gałka stoi między krańcami, ostatni ruch nie dojechał do celu (zablokowanie, nadmierny prąd albo limit czasu), a od tamtej pory zamek nie odczytał gałki na krańcu;
-- UNKNOWN: gałka stoi między krańcami bez nieudanego ruchu (np. przekręcona ręcznie albo ruch przerwany) albo trwa ruch;
+- LOCKED_SINGLE: gałka stoi w punkcie „zamknięty na jedno przekręcenie”. To tylko rozpoznawany stan, a nie cel ruchu: LOCK zawsze zamyka do końca;
+- JAMMED: gałka stoi między krańcami (także w punkcie jednego przekręcenia), ostatni ruch nie dojechał do celu (zablokowanie, nadmierny prąd albo limit czasu), a od tamtej pory zamek nie odczytał gałki na krańcu;
+- UNKNOWN: gałka stoi między punktami bez nieudanego ruchu (np. przekręcona ręcznie albo ruch przerwany), trwa ruch albo kalibracja, albo zamek nie jest skalibrowany;
 - FAULT: potencjometr odłączony albo odczyt poza zakresem montażu. Pozycji nie da się zmierzyć, więc zamek odmawia ruchu.
 
 #### Pozycja gałki
-Wartości bazowe, dla zamków, na których testujemy Janusa. Telefon ich nie potrzebuje, ale wynika z nich znaczenie `lock` i czas oczekiwania na RESULT. Zamek o innej drodze gałki wymaga innego przełożenia albo innych progów.
+Zamek zna trzy punkty: otwarty, zamknięty na jedno przekręcenie i zamknięty do końca. Każdy to napięcie potencjometru, które użytkownik zapisuje w kalibracji przyciskami na zamku (`ARCHITECTURE.md`, sekcja Kalibracja). Punkt jednego przekręcenia leży między dwoma pozostałymi, a kierunek jest dowolny: przy drzwiach lewych i prawych napięcie rośnie w przeciwne strony.
+
+Bez kalibracji zamek nie rusza silnikiem (NOT_CALIBRATED) i zgłasza `lock` = UNKNOWN. Z domyślnymi wartościami mógłby na innych drzwiach zgłosić LOCKED, choć rygiel nie jest wysunięty.
+
+Telefon punktów nie zna i nie potrzebuje. Liczby w tabeli dotyczą zamków, na których testujemy Janusa; wynika z nich m.in. czas oczekiwania na RESULT. Zamek o dłuższej drodze gałki wymaga innego przełożenia.
 
 | Wielkość | Wartość |
 |---|---|
 | pełna droga gałki | 2,75 obrotu |
 | potencjometr | 10 obrotów (3600°), 10 kΩ |
 | przełożenie gałka → potencjometr | 1 : 3,64 (2,75 obrotu gałki = ok. 10 obrotów potencjometru) |
-| LOCKED | odczyt do 200 mV |
-| UNLOCKED | odczyt od 3100 mV (najwyższy możliwy to ok. 3210 mV) |
+| zakres odczytu potencjometru | 0 do ok. 3210 mV, ok. 1170 mV na obrót gałki |
+| LOCKED, UNLOCKED | od 200 mV przed punktem i wszystko za nim |
+| LOCKED_SINGLE | do 200 mV od punktu w obie strony |
+| najmniejszy odstęp sąsiednich punktów | 500 mV |
 | prędkość gałki | 2 obroty w ok. 7 s (pomiar na drzwiach) |
-| droga między progami | ok. 2,5 obrotu gałki, ok. 9 s |
+| droga między krańcami | do 2,75 obrotu gałki, ok. 9–10 s |
 
 ## Zasady bezpieczeństwa
 - Nieznany `user_id` i błędny podpis dają tę samą odpowiedź (brak możliwości sprawdzenia, kto jest na liście). Przy nieznanym `user_id` zamek i tak weryfikuje podpis, na kluczu zastępczym, żeby po czasie odpowiedzi nie dało się poznać, czy `user_id` jest na liście. Oba przypadki liczą się do blokady.
@@ -223,7 +231,7 @@ Wartości bazowe, dla zamków, na których testujemy Janusa. Telefon ich nie pot
   - EXPIRED i LOCKED_OUT nie zmieniają licznika (przy LOCKED_OUT zamek nie sprawdza podpisu).
   - Stan blokady jest tylko w RAM: restart wymaga dostępu do zamka od środka.
 - Połączenie dłuższe niż 30 s zamek zrywa.
-- Reset (oba przyciski naraz przez 10 s): czyści listę użytkowników; klucz zamka i kod zostają.
+- Reset (oba przyciski naraz przez 10 s): czyści listę użytkowników; klucz zamka, kod i kalibracja zostają.
 
 ## Do ustalenia
 - później: SET_NET_CONFIG (Wi-Fi/MQTT, zaszyfrowane do `pk_L`)

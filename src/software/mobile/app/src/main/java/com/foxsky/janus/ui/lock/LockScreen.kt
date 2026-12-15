@@ -30,6 +30,7 @@ import com.foxsky.janus.JanusApplication
 import com.foxsky.janus.data.PairedLock
 import com.foxsky.janus.protocol.LockStatus
 import com.foxsky.janus.protocol.ResultCode
+import com.foxsky.janus.protocol.Role
 import com.foxsky.janus.session.CommandResult
 import com.foxsky.janus.session.LockSession
 import com.foxsky.janus.ui.details
@@ -46,7 +47,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LockScreen(app: JanusApplication, paired: PairedLock, onBack: () -> Unit) {
+fun LockScreen(app: JanusApplication, paired: PairedLock, onUsers: () -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<LockStatus?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -99,12 +100,17 @@ fun LockScreen(app: JanusApplication, paired: PairedLock, onBack: () -> Unit) {
                 }
             }
             OutlinedButton(onClick = { send { getStatus() } }, enabled = !busy) { Text("Odśwież") }
+            // USER nie ma LIST_USERS ani ADD_USER, więc tego ekranu nie zobaczy.
+            if (paired.role != Role.USER) {
+                OutlinedButton(onClick = onUsers, enabled = !busy) { Text("Użytkownicy") }
+            }
 
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             Text(
-                "Twój numer w zamku: ${paired.credentials.userId}" + if (paired.demo) " · zamek demo" else "",
+                "Ten telefon: ${paired.role.label()}, numer ${paired.credentials.userId}" +
+                    if (paired.demo) " · zamek demo" else "",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

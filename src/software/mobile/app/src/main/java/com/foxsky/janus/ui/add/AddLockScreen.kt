@@ -35,10 +35,8 @@ import com.foxsky.janus.protocol.Role
 import com.foxsky.janus.protocol.SetupQr
 import com.foxsky.janus.session.PairingOutcome
 import com.foxsky.janus.ui.message
+import com.foxsky.janus.ui.qr.scanQr
 import com.foxsky.janus.ui.userMessage
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -89,15 +87,6 @@ fun AddLockScreen(app: JanusApplication, onPaired: (LockId) -> Unit, onBack: () 
         }
     }
 
-    // Skaner z Google Play: sam pokazuje podgląd aparatu, więc aplikacja nie
-    // potrzebuje uprawnienia do aparatu.
-    fun scan() {
-        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { barcode -> setupText = barcode.rawValue.orEmpty() }
-            .addOnFailureListener { e -> message = "Skaner kodów niedostępny (${e.message})." }
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -112,7 +101,10 @@ fun AddLockScreen(app: JanusApplication, onPaired: (LockId) -> Unit, onBack: () 
         ) {
             Text("1. Kod z naklejki", style = MaterialTheme.typography.titleMedium)
             Text("Naklejka jest wewnątrz obudowy zamka.", style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = ::scan, enabled = !busy) { Text("Zeskanuj kod QR") }
+            OutlinedButton(
+                onClick = { scanQr(context, onText = { setupText = it }, onError = { message = it }) },
+                enabled = !busy,
+            ) { Text("Zeskanuj kod QR") }
             OutlinedTextField(
                 value = setupText,
                 onValueChange = { setupText = it },

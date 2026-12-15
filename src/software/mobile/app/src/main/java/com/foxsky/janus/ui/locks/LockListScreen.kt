@@ -13,6 +13,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,9 +26,19 @@ import com.foxsky.janus.ui.label
 /** Ekran „Moje zamki” z tablicy: lista zamków zapisanych w telefonie. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LockListScreen(locks: List<PairedLock>, onOpen: (PairedLock) -> Unit, onAddLock: () -> Unit) {
+fun LockListScreen(
+    locks: List<PairedLock>,
+    onOpen: (PairedLock) -> Unit,
+    onAddLock: () -> Unit,
+    onMyKey: () -> Unit,
+) {
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Moje zamki") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Moje zamki") },
+                actions = { TextButton(onClick = onMyKey) { Text("Mój klucz") } },
+            )
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = onAddLock) { Text("+ Dodaj zamek") }
         },
@@ -35,7 +46,8 @@ fun LockListScreen(locks: List<PairedLock>, onOpen: (PairedLock) -> Unit, onAddL
         if (locks.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text(
-                    "Nie masz jeszcze żadnego zamka. Dodaj go kodem z naklejki wewnątrz obudowy.",
+                    "Nie masz jeszcze żadnego zamka. Dodaj go kodem z naklejki wewnątrz obudowy " +
+                        "albo poproś administratora zamka o zaproszenie („Mój klucz”).",
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(32.dp),

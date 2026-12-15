@@ -126,7 +126,7 @@ internal class FakeLockAuth(
                 val add = try { AddUserArgs.decode(args) } catch (e: ProtocolException) { return ResultCode.BAD_REQUEST }
                 when {
                     add.role == Role.OWNER || !LockCrypto.isP256PublicKey(add.pk) -> ResultCode.BAD_REQUEST
-                    canManage(role, add.role) -> ResultCode.OK
+                    role.canManage(add.role) -> ResultCode.OK
                     else -> ResultCode.FORBIDDEN
                 }
             }
@@ -134,17 +134,10 @@ internal class FakeLockAuth(
                 if (args.size != 1) return ResultCode.BAD_REQUEST
                 // Puste miejsce nie ma celu do sprawdzenia: NO_SUCH_USER da wykonanie.
                 val target = users.getOrNull(args[0].u8() - 1)?.role
-                if (target == null || canManage(role, target)) ResultCode.OK else ResultCode.FORBIDDEN
+                if (target == null || role.canManage(target)) ResultCode.OK else ResultCode.FORBIDDEN
             }
             else -> if (args.isEmpty()) ResultCode.OK else ResultCode.BAD_REQUEST     // LIST_USERS
         }
-    }
-
-    /** OWNER-a nie może dodać ani usunąć nikt: powstaje z parowania, znika z resetem. */
-    private fun canManage(actor: Role, target: Role): Boolean = when (actor) {
-        Role.OWNER -> target != Role.OWNER
-        Role.ADMIN -> target == Role.USER
-        Role.USER -> false
     }
 
     /** Najpierw cała lista: znany klucz to USER_EXISTS także przy pełnej liście. */

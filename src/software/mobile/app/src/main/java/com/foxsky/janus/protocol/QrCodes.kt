@@ -56,8 +56,11 @@ class KeyQr(val pk: ByteArray, val name: String) {
     }
 }
 
-/** Zaproszenie od administratora: `JANUSINV1:<lock_id>:<user_id>:<pk_L>:<lock_name>`. */
-class InviteQr(val lockId: LockId, val userId: Int, val lockPk: ByteArray, val lockName: String) {
+/**
+ * Zaproszenie od administratora: `JANUSINV1:<lock_id>:<user_id>:<role>:<pk_L>:<lock_name>`.
+ * Rola to tylko podpowiedź dla ekranów nowego telefonu; o uprawnieniach decyduje zamek.
+ */
+class InviteQr(val lockId: LockId, val userId: Int, val role: Role, val lockPk: ByteArray, val lockName: String) {
     init {
         if (userId !in 1..Proto.MAX_USERS) throw ProtocolException("user_id $userId poza zakresem 1–${Proto.MAX_USERS}")
         requireLen(lockPk, Proto.PK_LEN, "pk_L")
@@ -68,6 +71,7 @@ class InviteQr(val lockId: LockId, val userId: Int, val lockPk: ByteArray, val l
         PREFIX,
         lockId.hex,
         Hex.encode(u8Bytes(userId)),
+        Hex.encode(u8Bytes(role.code)),
         Hex.encode(lockPk),
         Hex.encode(Utf8.encode(lockName, LOCK_NAME_MAX_LEN, "lock_name")),
     ).joinToString(":")
@@ -77,13 +81,14 @@ class InviteQr(val lockId: LockId, val userId: Int, val lockPk: ByteArray, val l
         const val LOCK_NAME_MAX_LEN = 32
 
         fun parse(text: String): InviteQr {
-            val f = fields(text, PREFIX, 5)
-            val nameBytes = Hex.decode(f[4])
+            val f = fields(text, PREFIX, 6)
+            val nameBytes = Hex.decode(f[5])
             if (nameBytes.size > LOCK_NAME_MAX_LEN) throw ProtocolException("lock_name: ${nameBytes.size} B, limit $LOCK_NAME_MAX_LEN B")
             return InviteQr(
                 lockId = LockId.of(hexField(f[1], Proto.LOCK_ID_LEN, "lock_id")),
                 userId = hexField(f[2], 1, "user_id")[0].u8(),
-                lockPk = hexField(f[3], Proto.PK_LEN, "pk_L"),
+                role = Role.fromCode(hexField(f[3], 1, "role")[0].u8()),
+                lockPk = hexField(f[4], Proto.PK_LEN, "pk_L"),
                 lockName = Utf8.decode(nameBytes, "lock_name"),
             )
         }

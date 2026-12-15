@@ -30,7 +30,7 @@ Marcel pisze kod z pomocą AI, ale ma rozumieć każdą linię i obronić ją na
 - Płytka v1.1 nie ma kwarcu 32 kHz (wpływa na pobór prądu w uśpieniu z BLE).
 
 ## Bieżący etap
-Gotowe i przetestowane na płytce: etap 0 (toolchain, wgrywanie, logi), `lock_ctrl` (z wykrywaniem odłączonego potencjometru), `adc_shared`, `io`, `core` (przyciski, LED-y, bateria, zasilanie, okno parowania, komendy z BLE), `auth` (tożsamość, lista użytkowników, sesja, role, parowanie) i `ble_link`. Parowanie, otwieranie i zamykanie działają z aplikacji. Następne: pozostałe ekrany aplikacji (użytkownicy, mój klucz) oraz strojenie kierunku i czasów napędu z przekładnią.
+Gotowe i przetestowane na płytce: etap 0 (toolchain, wgrywanie, logi), `lock_ctrl` (z wykrywaniem odłączonego potencjometru), `adc_shared`, `io`, `core` (przyciski, LED-y, bateria, zasilanie, okno parowania, komendy z BLE), `auth` (tożsamość, lista użytkowników, sesja, role, parowanie) i `ble_link`. Parowanie, otwieranie i zamykanie działają z aplikacji. Aplikacja ma wszystkie ekrany bazowego minimum (zamki, parowanie, zamek, użytkownicy, dodawanie użytkownika, mój klucz); zarządzanie użytkownikami czeka na potwierdzenie na prawdziwym zamku. Następne: uśpienie z BLE i pobór prądu (zacząć od pomiaru w spoczynku), strojenie napędu z przekładnią (czas sprzęgła, hamowanie, zapas na krańcach), pomiary wydajności do pracy.
 (Marcel aktualizuje tę linię po każdym zamkniętym etapie.)
 
 ## Architektura i protokół (ładowane na starcie)

@@ -104,6 +104,18 @@ enum class Role(val code: Int) {
     ADMIN(2),
     USER(3);
 
+    /**
+     * Kogo ta rola może dodać i usunąć (protocol.md, „Użytkownicy i role”).
+     * OWNER-a nikt: powstaje tylko z parowania i znika tylko z resetem.
+     * Rozstrzyga zamek; aplikacja używa tego tylko, żeby nie pokazywać
+     * przycisków, które i tak skończyłyby się FORBIDDEN.
+     */
+    fun canManage(target: Role): Boolean = when (this) {
+        OWNER -> target != OWNER
+        ADMIN -> target == USER
+        USER -> false
+    }
+
     companion object {
         fun fromCode(code: Int): Role =
             entries.firstOrNull { it.code == code }

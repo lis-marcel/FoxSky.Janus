@@ -43,16 +43,26 @@ class QrCodesTest {
     fun inviteQrRoundTrip() {
         val lockId = LockId("0123456789ABCDEF")
         val lockPk = ByteArray(Proto.PK_LEN) { 0x42 }
-        val parsed = InviteQr.parse(InviteQr(lockId, 3, lockPk, "Drzwi wejściowe").format())
+        val text = InviteQr(lockId, 3, Role.ADMIN, lockPk, "Drzwi wejściowe").format()
+        assertTrue(text, text.startsWith("JANUSINV1:0123456789ABCDEF:03:02:"))
+        val parsed = InviteQr.parse(text)
         assertEquals(lockId, parsed.lockId)
         assertEquals(3, parsed.userId)
+        assertEquals(Role.ADMIN, parsed.role)
         assertArrayEquals(lockPk, parsed.lockPk)
         assertEquals("Drzwi wejściowe", parsed.lockName)
     }
 
     @Test
     fun inviteQrRejectsUserIdOutOfRange() {
-        val text = InviteQr(LockId("0123456789ABCDEF"), 1, ByteArray(Proto.PK_LEN), "").format()
+        val text = InviteQr(LockId("0123456789ABCDEF"), 1, Role.USER, ByteArray(Proto.PK_LEN), "").format()
         assertThrows(ProtocolException::class.java) { InviteQr.parse(text.replace(":01:", ":09:")) }
+    }
+
+    @Test
+    fun inviteQrRejectsRoleZero() {
+        // 0 to puste miejsce, nie rola (protocol.md), więc i w zaproszeniu jest błędem.
+        val text = InviteQr(LockId("0123456789ABCDEF"), 2, Role.USER, ByteArray(Proto.PK_LEN), "").format()
+        assertThrows(ProtocolException::class.java) { InviteQr.parse(text.replace(":02:03:", ":02:00:")) }
     }
 }
